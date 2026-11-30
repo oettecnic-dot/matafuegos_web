@@ -10,6 +10,11 @@ app = Flask(__name__)
 WHATSAPP_NUMBER = "5491161726657"
 EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
 
+# Datos de cobro (podés sobrescribirlos con variables de entorno en Render si querés)
+ALIAS_PAGO = os.environ.get("ALIAS_PAGO", "lyl.matafuegos.mp").strip()
+TITULAR_PAGO = os.environ.get("TITULAR_PAGO", EMPRESA_NOMBRE).strip()
+PORCENTAJE_SENA = int(os.environ.get("PORCENTAJE_SENA", "50"))
+
 
 def parsear_entero_precio(valor) -> int:
     if valor is None or isinstance(valor, bool):
@@ -329,6 +334,28 @@ def filtrar_catalogo(catalogo, consulta):
     return filtrados
 
 
+def construir_bloque_pago(total_estimado: int) -> list[str]:
+    if total_estimado > 0:
+        monto_sena = int(round(total_estimado * PORCENTAJE_SENA / 100))
+        return [
+            "",
+            "*Datos para abonar (seña o total):*",
+            f"• *Alias:* `{ALIAS_PAGO}`",
+            f"• *Titular:* {TITULAR_PAGO}",
+            f"• *Seña ({PORCENTAJE_SENA}%):* *${monto_sena:,}*",
+            f"• *Total del presupuesto:* *${total_estimado:,}*",
+            "Por favor enviá el comprobante por este medio para confirmar el pedido."
+        ]
+
+    return [
+        "",
+        "*Datos para abonar:*",
+        f"• *Alias:* `{ALIAS_PAGO}`",
+        f"• *Titular:* {TITULAR_PAGO}",
+        "Una vez confirmado el presupuesto final, podés abonar seña o el total y enviarnos el comprobante."
+    ]
+
+
 @app.route("/", methods=["GET", "POST"])
 def index():
     catalogo = cargar_catalogo_desde_sheets()
@@ -338,6 +365,7 @@ def index():
     whatsapp_url = None
     resumen_items = []
     total_estimado = 0
+    monto_sena = 0
     mensaje_preview = ""
 
     if request.method == "POST":
@@ -347,6 +375,7 @@ def index():
         detalle = (request.form.get("detalles") or request.form.get("detalle") or "").strip()
 
         resumen_items, total_estimado = armar_cotizacion_completa(servicio, detalle, catalogo)
+        monto_sena = int(round(total_estimado * PORCENTAJE_SENA / 100)) if total_estimado > 0 else 0
 
         lineas_msg = [
             f"Hola *{EMPRESA_NOMBRE}*, solicito cotización:",
@@ -370,6 +399,8 @@ def index():
         if total_estimado > 0:
             lineas_msg.extend(["", f"*Total estimado:* *${total_estimado:,}*"])
 
+        lineas_msg.extend(construir_bloque_pago(total_estimado))
+
         mensaje_preview = "\n".join(lineas_msg)
         whatsapp_url = f"https://wa.me/{WHATSAPP_NUMBER}?text={urllib.parse.quote(mensaje_preview)}"
 
@@ -382,6 +413,10 @@ def index():
         whatsapp_url=whatsapp_url,
         resumen_items=resumen_items,
         total_estimado=total_estimado,
+        monto_sena=monto_sena,
+        alias_pago=ALIAS_PAGO,
+        titular_pago=TITULAR_PAGO,
+        porcentaje_sena=PORCENTAJE_SENA,
         mensaje_preview=mensaje_preview
     )
 
