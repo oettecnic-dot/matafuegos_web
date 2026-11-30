@@ -186,4 +186,4 @@ def buscar_producto_en_catalogo(linea_texto, catalogo, servicio_contexto=""):
     es_compra = (
         ("compra" in servicio_norm or "nuevo" in servicio_norm or "nuevos" in servicio_norm)
         and not es_hidraulica
-        and not es_recarga
+        and not es_recarga)
