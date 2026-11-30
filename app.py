@@ -8,6 +8,7 @@ from flask import Flask, render_template, request
 app = Flask(__name__)
 
 WHATSAPP_NUMBER = "5491161726657"
+EMAIL_DESTINO = os.environ.get("EMAIL_DESTINO", "oettecnic@gmail.com").strip()
 EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
 
 # Datos de cobro (podés sobrescribirlos con variables de entorno en Render)
@@ -367,6 +368,7 @@ def index():
     productos_visibles = filtrar_catalogo(catalogo, busqueda)
 
     whatsapp_url = None
+    email_url = None
     resumen_items = []
     total_estimado = 0
     monto_sena = 0
@@ -408,6 +410,14 @@ def index():
         mensaje_preview = "\n".join(lineas_msg)
         whatsapp_url = f"https://wa.me/{WHATSAPP_NUMBER}?text={urllib.parse.quote(mensaje_preview)}"
 
+        asunto_correo = f"Cotización {EMPRESA_NOMBRE} - {nombre or 'Cliente'}"
+        cuerpo_correo = mensaje_preview.replace("*", "").replace("`", "").replace("_", "")
+        email_url = (
+            f"mailto:{urllib.parse.quote(EMAIL_DESTINO)}"
+            f"?subject={urllib.parse.quote(asunto_correo)}"
+            f"&body={urllib.parse.quote(cuerpo_correo)}"
+        )
+
     return render_template(
         "index.html",
         empresa=EMPRESA_NOMBRE,
@@ -415,6 +425,8 @@ def index():
         busqueda=busqueda,
         total_productos=len(productos_visibles),
         whatsapp_url=whatsapp_url,
+        email_url=email_url,
+        email_destino=EMAIL_DESTINO,
         resumen_items=resumen_items,
         total_estimado=total_estimado,
         monto_sena=monto_sena,
