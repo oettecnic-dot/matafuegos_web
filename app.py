@@ -1,8 +1,10 @@
+from datetime import datetime
 import json
 import os
 import re
 import urllib.parse
 import urllib.request
+from zoneinfo import ZoneInfo
 from flask import Flask, render_template, request
 
 app = Flask(__name__)
@@ -16,6 +18,9 @@ ALIAS_PAGO = os.environ.get("ALIAS_PAGO", "lyl.matafuegos.mp").strip()
 CBU_PAGO = os.environ.get("CBU_PAGO", "0000000000000000000000").strip()
 TITULAR_PAGO = os.environ.get("TITULAR_PAGO", EMPRESA_NOMBRE).strip()
 PORCENTAJE_SENA = int(os.environ.get("PORCENTAJE_SENA", "50"))
+
+# Webhook de Google Apps Script para guardar cotizaciones en la pestaña "Cotizaciones"
+LEADS_WEBHOOK_URL = os.environ.get("LEADS_WEBHOOK_URL", "").strip()
 
 
 def parsear_entero_precio(valor) -> int:
@@ -143,17 +148,20 @@ def normalizar_texto(texto):
     texto = str(texto or "").lower().strip()
     reemplazos = (
         ("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"),
-        ("ü", "u"), ("ñ", "n")
+        ("ü", "u"), ("ñ", "n"),
+        ("“", " "), ("”", " "), ('"', " "), ("'", " ")
     )
     for origen, destino in reemplazos:
         texto = texto.replace(origen, destino)
+    texto = re.sub(r"\blucess?\b", "luz", texto)
+    texto = re.sub(r"\bleds\b", "led", texto)
     texto = re.sub(r"(\d+)(kg|gr|g|lts|l|cm|mm)\b", r"\1 \2", texto)
     texto = re.sub(r"\s+", " ", texto).strip()
     return texto
 
 
 def extraer_cantidad_y_limpiar(linea_texto: str):
-    limpia = linea_texto.strip()
+    limpia = re.sub(r"^[“”\"'\s]+|[“”\"'\s]+$", "", str(linea_texto or "")).strip()
     cantidad = 1
 
     match_prefijo = re.match(r"^\s*(?:x\s*)?(\d+)\s*(?:x|\*)?\s+", limpia, re.I)
@@ -201,7 +209,7 @@ def buscar_producto_en_catalogo(linea_texto, catalogo, servicio_contexto=""):
     elif re.search(r"\b5\s*kg\b", texto_norm):
         peso_buscado = "5 kg"
 
-    stopwords = {"de", "del", "la", "el", "los", "las", "para", "con", "por", "un", "una"}
+    stopwords = {"de", "del", "la", "el", "los", "las", "para", "con", "por", "un", "una", "y", "e"}
     palabras = [
         p for p in re.findall(r"[a-z0-9]+", texto_norm)
         if (len(p) >= 2 or p.isdigit()) and p not in stopwords
@@ -254,8 +262,10 @@ def buscar_producto_en_catalogo(linea_texto, catalogo, servicio_contexto=""):
                 if "recarga" in cat_norm or "recarga" in nombre_norm:
                     puntaje -= 25
 
-        if ("luz" in texto_norm or "emergencia" in texto_norm) and "emergencia" in nombre_norm:
-            puntaje += 15
+        if ("luz" in texto_norm or "emergencia" in texto_norm or "led" in texto_norm):
+            if "emergencia" in union_prod or "luz" in union_prod or "led" in union_prod:
+                puntaje += 25
+
         if ("cartel" in texto_norm or "senal" in texto_norm) and ("cartel" in nombre_norm or "carteleria" in cat_norm):
             puntaje += 15
 
@@ -361,6 +371,40 @@ def construir_bloque_pago(total_estimado: int) -> list[str]:
     return lineas
 
 
+def guardar_cotizacion_en_sheets(nombre, empresa_cliente, servicio, detalle, resumen_items, total_estimado, monto_sena):
+    if not LEADS_WEBHOOK_URL:
+        return
+
+    detalle_resumen = " | ".join(
+        f"{it['cantidad']}x {it['descripcion']}" for it in resumen_items
+    ) if resumen_items else (detalle or "")
+
+    payload = {
+        "fecha": datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).strftime("%Y-%m-%d %H:%M:%S"),
+        "nombre": nombre,
+        "empresa": empresa_cliente,
+        "servicio": servicio,
+        "detalle": detalle_resumen,
+        "total_estimado": total_estimado,
+        "sena": monto_sena,
+    }
+
+    try:
+        req = urllib.request.Request(
+            LEADS_WEBHOOK_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "Mozilla/5.0"
+            },
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            resp.read()
+    except Exception as e:
+        print(f"Error al guardar cotización en Sheets: {e}")
+
+
 @app.route("/", methods=["GET", "POST"])
 def index():
     catalogo = cargar_catalogo_desde_sheets()
@@ -382,6 +426,16 @@ def index():
 
         resumen_items, total_estimado = armar_cotizacion_completa(servicio, detalle, catalogo)
         monto_sena = int(round(total_estimado * PORCENTAJE_SENA / 100)) if total_estimado > 0 else 0
+
+        guardar_cotizacion_en_sheets(
+            nombre=nombre or "No especificado",
+            empresa_cliente=empresa_cliente,
+            servicio=servicio,
+            detalle=detalle,
+            resumen_items=resumen_items,
+            total_estimado=total_estimado,
+            monto_sena=monto_sena,
+        )
 
         lineas_msg = [
             f"Hola *{EMPRESA_NOMBRE}*, solicito cotización:",
