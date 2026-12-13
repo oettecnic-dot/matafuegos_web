@@ -107,6 +107,6 @@ def cargar_catalogo_desde_sheets():
                     if not nombre_prod or nombre_prod.lower() == "artículo" or precio_val <= 0:
                         continue
 
-                    precio_str = (
+                    precio_str = str(precio_raw).replace("$", "").replace(".", "").replace(",", ".").strip()
                         precio_raw
                         if "$" in precio_raw
