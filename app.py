@@ -108,5 +108,5 @@ def cargar_catalogo_desde_sheets():
                         continue
 
                     precio_str = str(precio_raw).replace("$", "").replace(".", "").replace(",", ".").strip()
-                        precio_raw
-                        if "$" in precio_raw
+                    if "$" in precio_raw
+                    
