@@ -1,23 +1,36 @@
+import json
+import os
 import re
 import unicodedata
+import urllib.parse
+import urllib.request
+from flask import Flask, jsonify, render_template, request
+
+app = Flask(__name__)
+
+WEBHOOK_URL = os.environ.get(
+    "APPS_SCRIPT_WEBHOOK_URL",
+    "https://script.google.com/macros/s/AKfycbyVtppQ3VzR-rSjRIWhn16ggKnvDCV1pL8BsONKBmt54YHiDrUMRV12w7zsJ_JP3gd6/exec",
+)
+
+EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
+WHATSAPP_NUMERO = os.environ.get("WHATSAPP_NUMERO", "5491100000000")
+EMAIL_DESTINO = os.environ.get("EMAIL_DESTINO", "oettecnic@gmail.com")
 
 
 def normalizar_texto(texto: str) -> str:
-    """Pasa a minúsculas, quita tildes, normaliza unidades pegadas (ej. 50kg -> 50 kg) y limpia espacios."""
+    """Pasa a minúsculas, quita tildes, separa unidades pegadas (50kg -> 50 kg) y limpia puntuación."""
     s = str(texto or "").strip().lower()
     s = "".join(
         ch for ch in unicodedata.normalize("NFD", s)
         if unicodedata.category(ch) != "Mn"
     )
-    # Separa número de unidad común (50kg -> 50 kg, 10lts -> 10 lts)
     s = re.sub(r"(\d+(?:[.,]\d+)?)\s*(kg|g|gr|lts?|l|ml|mm|cm)\b", r"\1 \2", s)
-    # Reemplaza puntuación por espacio para que "50kg" y "50 kg" coincidan igual
     s = re.sub(r"[^a-z0-9]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
 def _limpiar_numero_precio(valor) -> float:
-    """Convierte valores como '320000', '$ 320.000' o '120150.00000000001' a float limpio."""
     if valor is None:
         return 0.0
     if isinstance(valor, (int, float)):
@@ -26,11 +39,9 @@ def _limpiar_numero_precio(valor) -> float:
     if not txt:
         return 0.0
     txt = txt.replace("$", "").replace("ARS", "").replace("ars", "").strip()
-    # Si tiene punto como miles y coma como decimal (ej. 320.000,50)
     if "." in txt and "," in txt:
         txt = txt.replace(".", "").replace(",", ".")
     elif "." in txt:
-        # Si hay varios puntos o el punto separa miles (ej. 320.000)
         partes = txt.split(".")
         if len(partes) > 2 or (len(partes) == 2 and len(partes[1]) == 3 and partes[0] != "0"):
             txt = "".join(partes)
@@ -65,19 +76,9 @@ def _obtener_valor(fila: dict, claves: list, default: str = "") -> str:
     return default
 
 
-def cargar_catalogo_desde_sheets(webhook_url: str) -> list:
-    """
-    Lee el JSON del webhook de Apps Script (estructura Columna_2..Columna_12),
-    omite filas de título/encabezado/resumen y devuelve todos los productos del catálogo.
-    Solo usa los 9 ítems de respaldo si falla la carga o no vienen filas válidas.
-    """
+def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
     productos = []
-
     try:
-        # Si ya usás requests o urllib en tu app.py, mantené tu llamada HTTP existente
-        import urllib.request
-        import json
-
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=25) as resp:
             raw_data = json.loads(resp.read().decode("utf-8"))
@@ -94,23 +95,25 @@ def cargar_catalogo_desde_sheets(webhook_url: str) -> list:
             nombre = _obtener_valor(fila, ["Columna_5", "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto"])
             peso = _obtener_valor(fila, ["Columna_6", "Capacidad / Medida", "Capacidad", "Peso", "peso"])
             stock = _obtener_valor(fila, ["Columna_7", "Stock Actual", "Stock", "stock"])
-            precio_raw = _obtener_valor(fila, ["Columna_10", "Precio Venta", "Precio ($)", "Precio", "precio_venta", "precio"], default="0")
+            precio_raw = _obtener_valor(
+                fila,
+                ["Columna_10", "Precio Venta", "Precio ($)", "Precio", "precio_venta", "precio"],
+                default="0",
+            )
             estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
             norma = _obtener_valor(fila, ["Columna_12", "Norma / Certificación", "Norma", "norma"])
 
             sku_norm = sku.strip().upper()
-            # Omite encabezados de portada, totales o filas sin SKU/nombre real
             if (
                 not nombre
                 or not sku_norm
                 or sku_norm in {"SKU", "TOTAL PRODUCTOS", "ITEMS REGISTRADOS", "STOCK TOTAL DISPONIBLE"}
-                or not re.match(r"^[A-Z]{2,5}[-_ ]?\d+", sku_norm)
+                or not re.match(r"^[A-Z]{2,6}[-_ ]?\d+", sku_norm)
             ):
                 continue
 
             precio_num = _limpiar_numero_precio(precio_raw)
             precio_str = _formatear_precio(precio_num)
-
             texto_busqueda = normalizar_texto(
                 f"{sku} {categoria} {tipo} {nombre} {peso} {norma} {estado}"
             )
@@ -131,11 +134,9 @@ def cargar_catalogo_desde_sheets(webhook_url: str) -> list:
             })
 
         print(f"[CATALOGO] Productos cargados desde Sheets: {len(productos)}")
-
     except Exception as e:
         print(f"[CATALOGO] Error al leer Apps Script ({webhook_url}): {e}")
 
-    # Respaldo mínimo solo si no se pudo cargar ningún producto real desde la hoja
     if not productos:
         respaldo = [
             {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
@@ -159,10 +160,6 @@ def cargar_catalogo_desde_sheets(webhook_url: str) -> list:
 
 
 def filtrar_catalogo(productos: list, consulta: str) -> list:
-    """
-    Filtra sobre todos los productos cargados otorgando puntaje por coincidencias de palabras/tokens.
-    Tolera búsquedas sin tildes, mayúsculas, con o sin espacio en unidades (ej. 'Polvo Quimico Rodante 50kg').
-    """
     q_norm = normalizar_texto(consulta)
     if not q_norm:
         return productos
@@ -189,10 +186,119 @@ def filtrar_catalogo(productos: list, consulta: str) -> list:
                 coincidencias_tokens += 1
                 puntaje += 8
 
-        # Si hay varios tokens, exigimos que coincidan al menos la mayoría (o todos si son 1 o 2)
         minimo_requerido = len(tokens) if len(tokens) <= 2 else max(2, (len(tokens) + 1) // 2)
         if coincidencias_tokens >= minimo_requerido and puntaje > 0:
             resultados.append((puntaje, prod))
 
     resultados.sort(key=lambda par: par[0], reverse=True)
     return [prod for _, prod in resultados]
+
+
+def guardar_cotizacion_en_sheets(payload: dict) -> bool:
+    try:
+        data_bytes = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            WEBHOOK_URL,
+            data=data_bytes,
+            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return 200 <= resp.status < 300
+    except Exception as e:
+        print(f"Error al guardar cotización en Sheets: {e}")
+        return False
+
+
+@app.route("/", methods=["GET", "POST"])
+def index():
+    catalogo = cargar_catalogo_desde_sheets()
+    busqueda = (request.values.get("q") or request.form.get("busqueda") or "").strip()
+    productos_visibles = filtrar_catalogo(catalogo, busqueda) if busqueda else catalogo
+
+    whatsapp_url = None
+    email_url = None
+    resumen_items = []
+    total_estimado = 0.0
+    monto_sena = 0.0
+    mensaje_preview = ""
+    cotizacion_guardada = False
+
+    if request.method == "POST" and request.form.get("accion") != "buscar":
+        nombre = (request.form.get("nombre") or "").strip()
+        empresa_cliente = (request.form.get("empresa") or "").strip()
+        servicio = (request.form.get("servicio") or "").strip()
+        detalles = (request.form.get("detalles") or "").strip()
+        skus_seleccionados = request.form.getlist("sku")
+
+        for sku_sel in skus_seleccionados:
+            cant_raw = request.form.get(f"cant_{sku_sel}", "1")
+            cant_val = max(1, int(_limpiar_numero_precio(cant_raw) or 1))
+            prod = next((p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()), None)
+            if prod:
+                subtotal = float(prod.get("precio_num") or 0.0) * cant_val
+                total_estimado += subtotal
+                resumen_items.append({
+                    "sku": prod.get("sku", ""),
+                    "nombre": prod.get("nombre", ""),
+                    "peso": prod.get("peso", ""),
+                    "cantidad": cant_val,
+                    "precio_str": prod.get("precio_str", "A consultar"),
+                    "subtotal": subtotal,
+                })
+
+        monto_sena = round(total_estimado * 0.5, 2)
+        lineas_items = [
+            f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} ({it['precio_str']})"
+            for it in resumen_items
+        ]
+        mensaje_preview = (
+            f"Consulta de cotización - {EMPRESA_NOMBRE}\n"
+            f"Cliente: {nombre or 'No especificado'}\n"
+            f"Empresa/Consorcio: {empresa_cliente or 'No especificado'}\n"
+            f"Servicio/Consulta: {servicio or 'Cotización catálogo'}\n"
+            + ("\n".join(lineas_items) + "\n" if lineas_items else "")
+            + (f"Detalles: {detalles}\n" if detalles else "")
+            + f"Total estimado: {_formatear_precio(total_estimado)}"
+        )
+
+        whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje_preview)}"
+        asunto_mail = urllib.parse.quote(f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}")
+        cuerpo_mail = urllib.parse.quote(mensaje_preview)
+        email_url = f"mailto:{EMAIL_DESTINO}?subject={asunto_mail}&body={cuerpo_mail}"
+
+        cotizacion_guardada = guardar_cotizacion_en_sheets({
+            "accion": "guardar_cotizacion",
+            "nombre": nombre,
+            "empresa": empresa_cliente,
+            "servicio": servicio,
+            "detalles": detalles,
+            "total_estimado": total_estimado,
+            "mensaje": mensaje_preview,
+        })
+
+    return render_template(
+        "index.html",
+        empresa_nombre=EMPRESA_NOMBRE,
+        catalogo=catalogo,
+        productos=productos_visibles,
+        productos_visibles=productos_visibles,
+        busqueda=busqueda,
+        whatsapp_url=whatsapp_url,
+        email_url=email_url,
+        resumen_items=resumen_items,
+        total_estimado=total_estimado,
+        monto_sena=monto_sena,
+        mensaje_preview=mensaje_preview,
+        cotizacion_guardada=cotizacion_guardada,
+    )
+
+
+@app.route("/health")
+def health():
+    return jsonify({"status": "ok", "service": "matafuegos_web"}), 200
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
