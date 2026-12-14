@@ -156,6 +156,10 @@ def _buscar_precio_en_fila(fila: dict) -> float:
 def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = False) -> list:
     global _ULTIMO_CATALOGO_VALIDO, _ULTIMA_CARGA_TS, _ULTIMO_ERROR_CATALOGO, _ULTIMO_RAW_PREVIEW
 
+    if forzar:
+        _ULTIMO_CATALOGO_VALIDO = []
+        _ULTIMA_CARGA_TS = 0.0
+
     ahora = time.time()
     if not forzar and _ULTIMO_CATALOGO_VALIDO and (ahora - _ULTIMA_CARGA_TS) < TTL_CACHE_SEGUNDOS:
         return _ULTIMO_CATALOGO_VALIDO
@@ -202,7 +206,9 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
                 ],
             )
             if not nombre:
-                nombre = _obtener_valor(fila, ["Columna_12", "Norma / Certificación", "Norma", "Columna_4", "Columna_3"])
+                nombre = _obtener_valor(
+                    fila, ["Columna_12", "Norma / Certificación", "Norma", "Columna_4", "Columna_3"]
+                )
 
             peso = _obtener_valor(
                 fila,
@@ -254,6 +260,7 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
                 "precio_num": precio_num,
                 "precio_str": precio_str,
                 "precio": precio_str,
+                "precio_venta": precio_str,
                 "estado": estado,
                 "norma": norma,
                 "_busqueda": texto_busqueda,
@@ -290,6 +297,7 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
     ]
     for item in respaldo:
         item["precio"] = item["precio_str"]
+        item["precio_venta"] = item["precio_str"]
         item["_busqueda"] = normalizar_texto(
             f"{item['sku']} {item['categoria']} {item['tipo']} {item['nombre']} {item['peso']} {item['norma']}"
         )
@@ -331,137 +339,3 @@ def filtrar_catalogo(productos: list, consulta: str) -> list:
             puntaje += 200
         if q_norm in base:
             puntaje += 100
-
-        matches = 0
-        for tok in tokens:
-            if any(v in base for v in _variantes_token(tok)):
-                matches += 1
-                puntaje += 20
-
-        if matches >= 1 or puntaje > 0:
-            resultados.append((puntaje + matches * 5, prod))
-
-    resultados.sort(key=lambda par: par[0], reverse=True)
-    return [prod for _, prod in resultados]
-
-
-def guardar_cotizacion_en_sheets(payload: dict) -> bool:
-    try:
-        data_bytes = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            WEBHOOK_URL,
-            data=data_bytes,
-            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return 200 <= resp.status < 300
-    except Exception as e:
-        print(f"Error al guardar cotización en Sheets: {e}")
-        return False
-
-
-@app.route("/", methods=["GET", "POST"])
-def index():
-    forzar = request.args.get("refresh") == "1"
-    catalogo = cargar_catalogo_desde_sheets(forzar=forzar)
-    busqueda = (request.values.get("q") or request.form.get("busqueda") or "").strip()
-    productos_visibles = filtrar_catalogo(catalogo, busqueda) if busqueda else catalogo
-
-    whatsapp_url = None
-    email_url = None
-    resumen_items = []
-    total_estimado = 0.0
-    monto_sena = 0.0
-    mensaje_preview = ""
-    cotizacion_guardada = False
-
-    if request.method == "POST" and request.form.get("accion") != "buscar":
-        nombre = (request.form.get("nombre") or "").strip()
-        empresa_cliente = (request.form.get("empresa") or "").strip()
-        servicio = (request.form.get("servicio") or "").strip()
-        detalles = (request.form.get("detalles") or "").strip()
-        skus_seleccionados = request.form.getlist("sku")
-
-        for sku_sel in skus_seleccionados:
-            cant_raw = request.form.get(f"cant_{sku_sel}", "1")
-            cant_val = max(1, int(_limpiar_numero_precio(cant_raw) or 1))
-            prod = next((p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()), None)
-            if prod:
-                subtotal = float(prod.get("precio_num") or 0.0) * cant_val
-                total_estimado += subtotal
-                resumen_items.append({
-                    "sku": prod.get("sku", ""),
-                    "nombre": prod.get("nombre", ""),
-                    "peso": prod.get("peso", ""),
-                    "cantidad": cant_val,
-                    "precio_str": prod.get("precio_str", "A consultar"),
-                    "subtotal": subtotal,
-                })
-
-        monto_sena = round(total_estimado * 0.5, 2)
-        lineas_items = [
-            f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} ({it['precio_str']})"
-            for it in resumen_items
-        ]
-        mensaje_preview = (
-            f"Consulta de cotización - {EMPRESA_NOMBRE}\n"
-            f"Cliente: {nombre or 'No especificado'}\n"
-            f"Empresa/Consorcio: {empresa_cliente or 'No especificado'}\n"
-            f"Servicio/Consulta: {servicio or 'Cotización catálogo'}\n"
-            + ("\n".join(lineas_items) + "\n" if lineas_items else "")
-            + (f"Detalles: {detalles}\n" if detalles else "")
-            + f"Total estimado: {_formatear_precio(total_estimado)}"
-        )
-
-        whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje_preview)}"
-        asunto_mail = urllib.parse.quote(f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}")
-        cuerpo_mail = urllib.parse.quote(mensaje_preview)
-        email_url = f"mailto:{EMAIL_DESTINO}?subject={asunto_mail}&body={cuerpo_mail}"
-
-        cotizacion_guardada = guardar_cotizacion_en_sheets({
-            "accion": "guardar_cotizacion",
-            "nombre": nombre,
-            "empresa": empresa_cliente,
-            "servicio": servicio,
-            "detalles": detalles,
-            "total_estimado": total_estimado,
-            "mensaje": mensaje_preview,
-        })
-
-    return render_template(
-        "index.html",
-        empresa_nombre=EMPRESA_NOMBRE,
-        catalogo=catalogo,
-        productos=productos_visibles,
-        productos_visibles=productos_visibles,
-        busqueda=busqueda,
-        whatsapp_url=whatsapp_url,
-        email_url=email_url,
-        resumen_items=resumen_items,
-        total_estimado=total_estimado,
-        monto_sena=monto_sena,
-        mensaje_preview=mensaje_preview,
-        cotizacion_guardada=cotizacion_guardada,
-    )
-
-
-@app.route("/debug-catalogo")
-def debug_catalogo():
-    catalogo = cargar_catalogo_desde_sheets(forzar=request.args.get("refresh") == "1")
-    return jsonify({
-        "total_items": len(catalogo),
-        "ultimo_error": _ULTIMO_ERROR_CATALOGO,
-        "ultimo_raw_preview": _ULTIMO_RAW_PREVIEW,
-        "primeros_5": catalogo[:5],
-    })
-
-
-@app.route("/health")
-def health():
-    return jsonify({"status": "ok", "service": "matafuegos_web"}), 200
-
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
