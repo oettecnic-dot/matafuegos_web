@@ -17,22 +17,10 @@ EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
 WHATSAPP_NUMERO = os.environ.get("WHATSAPP_NUMERO", "5491161726657")
 EMAIL_DESTINO = os.environ.get("EMAIL_DESTINO", "oettecnic@gmail.com")
 
+_ULTIMO_CATALOGO_VALIDO = []
+
 STOPWORDS_BUSQUEDA = {
-    "y",
-    "e",
-    "o",
-    "u",
-    "de",
-    "del",
-    "la",
-    "el",
-    "los",
-    "las",
-    "con",
-    "para",
-    "en",
-    "por",
-    "a",
+    "y", "e", "o", "u", "de", "del", "la", "el", "los", "las", "con", "para", "en", "por", "a",
 }
 
 
@@ -50,7 +38,6 @@ def _limpiar_texto_crudo(val) -> str:
 
 
 def normalizar_texto(texto: str) -> str:
-    """Pasa a minúsculas, quita tildes, separa unidades pegadas (50kg -> 50 kg) y limpia puntuación."""
     s = _limpiar_texto_crudo(texto).lower()
     s = "".join(
         ch for ch in unicodedata.normalize("NFD", s)
@@ -69,7 +56,7 @@ def _limpiar_numero_precio(valor) -> float:
     txt = _limpiar_texto_crudo(valor)
     if not txt:
         return 0.0
-    txt = txt.replace("$", "").replace("ARS", "").replace("ars", "").strip()
+    txt = txt.replace("$", "").replace("ARS", "").replace("ars", "").replace(" ", "").strip()
     if "." in txt and "," in txt:
         txt = txt.replace(".", "").replace(",", ".")
     elif "." in txt:
@@ -77,7 +64,11 @@ def _limpiar_numero_precio(valor) -> float:
         if len(partes) > 2 or (len(partes) == 2 and len(partes[1]) == 3 and partes[0] != "0"):
             txt = "".join(partes)
     elif "," in txt:
-        txt = txt.replace(",", ".")
+        partes = txt.split(",")
+        if len(partes) == 2 and len(partes[1]) == 3 and partes[0] != "0":
+            txt = "".join(partes)
+        else:
+            txt = txt.replace(",", ".")
     try:
         return float(txt)
     except ValueError:
@@ -99,11 +90,7 @@ def _formatear_precio(valor_num: float) -> str:
 
 
 def _normalizar_diccionario_fila(fila: dict) -> dict:
-    limpio = {}
-    for k, v in fila.items():
-        clave_limpia = _limpiar_texto_crudo(k)
-        limpio[clave_limpia] = v
-    return limpio
+    return {_limpiar_texto_crudo(k): v for k, v in fila.items()}
 
 
 def _obtener_valor(fila: dict, claves: list, default: str = "") -> str:
@@ -127,10 +114,11 @@ def _extraer_filas_webhook(raw_data) -> list:
 
 
 def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
+    global _ULTIMO_CATALOGO_VALIDO
     productos = []
     try:
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=25) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:
             raw_txt = resp.read().decode("utf-8", errors="replace")
             raw_data = json.loads(raw_txt)
             if isinstance(raw_data, str):
@@ -145,16 +133,13 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
             fila = _normalizar_diccionario_fila(fila_raw)
 
             sku = _obtener_valor(
-                fila,
-                ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo"],
+                fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo"]
             )
             categoria = _obtener_valor(
-                fila,
-                ["Columna_3", "Categoría", "Categoria", "categoria"],
+                fila, ["Columna_3", "Categoría", "Categoria", "categoria"]
             )
             tipo = _obtener_valor(
-                fila,
-                ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"],
+                fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"]
             )
             nombre = _obtener_valor(
                 fila,
@@ -172,24 +157,17 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
             )
             peso = _obtener_valor(
                 fila,
-                [
-                    "Columna_6",
-                    "Capacidad / Medida",
-                    "Capacidad",
-                    "Medida",
-                    "Peso",
-                    "Kilos",
-                    "peso",
-                ],
+                ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
             )
             stock = _obtener_valor(
-                fila,
-                ["Columna_7", "Stock Actual", "Stock", "stock"],
+                fila, ["Columna_7", "Stock Actual", "Stock", "stock"]
             )
             precio_raw = _obtener_valor(
                 fila,
                 [
                     "Columna_10",
+                    "Columna_9",
+                    "Columna_8",
                     "Precio Venta",
                     "Precio ($)",
                     "Precio Unitario",
@@ -199,23 +177,33 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
                 ],
                 default="0",
             )
-            estado = _obtener_valor(
-                fila,
-                ["Columna_11", "Estado", "estado"],
-            )
+            estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
             norma = _obtener_valor(
-                fila,
-                ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"],
+                fila, ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"]
             )
 
             sku_norm = sku.strip().upper()
             nombre_norm = nombre.strip().upper()
 
-            # Evita filas de encabezado o resúmenes, y evita tomar una norma como nombre si no hay descripción
             if (
                 not nombre
-                or nombre_norm in {"NORMA / CERTIFICACIÓN", "NORMA / CERTIFICACION", "NORMA", "DESCRIPCIÓN DEL PRODUCTO", "DESCRIPCION DEL PRODUCTO", "PRODUCTO", "NOMBRE"}
-                or sku_norm in {"SKU", "TOTAL PRODUCTOS", "ITEMS REGISTRADOS", "STOCK TOTAL DISPONIBLE", "CODIGO", "CÓDIGO"}
+                or nombre_norm in {
+                    "NORMA / CERTIFICACIÓN",
+                    "NORMA / CERTIFICACION",
+                    "NORMA",
+                    "DESCRIPCIÓN DEL PRODUCTO",
+                    "DESCRIPCION DEL PRODUCTO",
+                    "PRODUCTO",
+                    "NOMBRE",
+                }
+                or sku_norm in {
+                    "SKU",
+                    "TOTAL PRODUCTOS",
+                    "ITEMS REGISTRADOS",
+                    "STOCK TOTAL DISPONIBLE",
+                    "CODIGO",
+                    "CÓDIGO",
+                }
             ):
                 continue
 
@@ -240,34 +228,38 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
                 "_busqueda": texto_busqueda,
             })
 
+        if len(productos) > 9:
+            _ULTIMO_CATALOGO_VALIDO = productos
         print(f"[CATALOGO] Productos cargados desde Sheets: {len(productos)}")
     except Exception as e:
         print(f"[CATALOGO] Error al leer Apps Script ({webhook_url}): {e}")
 
-    if not productos:
-        respaldo = [
-            {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
-            {"sku": "MAT-0004", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC Manual", "peso": "10 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
-            {"sku": "REC-0015", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 5kg", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-            {"sku": "REC-0018", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 10kg", "peso": "10 kg", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-            {"sku": "REC-0020", "categoria": "Recargas", "tipo": "Prueba Hidráulica", "nombre": "Ensayo Presión Hidrostática Quinquenal", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-            {"sku": "SEG-0101", "categoria": "Seguridad", "tipo": "Iluminación", "nombre": "Luz de Emergencia LED 60 Leds Autonomía 6hs", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-            {"sku": "CAR-0201", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Señalización Salida / Emergencia Fotoluminiscente", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-            {"sku": "CAR-0202", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Chapa Matafuego ABC reglamentario", "peso": "25x25 cm", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-            {"sku": "SEG-0105", "categoria": "Seguridad", "tipo": "Accesorios", "nombre": "Soporte Baliza / Gancho Pared para Matafuego", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-        ]
-        for item in respaldo:
-            item["precio"] = item["precio_str"]
-            item["_busqueda"] = normalizar_texto(
-                f"{item['sku']} {item['categoria']} {item['tipo']} {item['nombre']} {item['peso']} {item['norma']}"
-            )
-        return respaldo
+    if productos:
+        return productos
 
-    return productos
+    if _ULTIMO_CATALOGO_VALIDO:
+        return _ULTIMO_CATALOGO_VALIDO
+
+    respaldo = [
+        {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
+        {"sku": "MAT-0004", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC Manual", "peso": "10 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
+        {"sku": "REC-0015", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 5kg", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+        {"sku": "REC-0018", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 10kg", "peso": "10 kg", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+        {"sku": "REC-0020", "categoria": "Recargas", "tipo": "Prueba Hidráulica", "nombre": "Ensayo Presión Hidrostática Quinquenal", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+        {"sku": "SEG-0101", "categoria": "Seguridad", "tipo": "Iluminación", "nombre": "Luz de Emergencia LED 60 Leds Autonomía 6hs", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+        {"sku": "CAR-0201", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Señalización Salida / Emergencia Fotoluminiscente", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+        {"sku": "CAR-0202", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Chapa Matafuego ABC reglamentario", "peso": "25x25 cm", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+        {"sku": "SEG-0105", "categoria": "Seguridad", "tipo": "Accesorios", "nombre": "Soporte Baliza / Gancho Pared para Matafuego", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+    ]
+    for item in respaldo:
+        item["precio"] = item["precio_str"]
+        item["_busqueda"] = normalizar_texto(
+            f"{item['sku']} {item['categoria']} {item['tipo']} {item['nombre']} {item['peso']} {item['norma']}"
+        )
+    return respaldo
 
 
 def _variantes_token(tok: str) -> list:
-    """Genera variantes básicas para tolerar singular/plural en español."""
     variantes = {tok}
     if len(tok) > 4 and tok.endswith("es"):
         variantes.add(tok[:-2])
