@@ -14,8 +14,26 @@ WEBHOOK_URL = os.environ.get(
 )
 
 EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
-WHATSAPP_NUMERO = os.environ.get("WHATSAPP_NUMERO", "5491100000000")
+WHATSAPP_NUMERO = os.environ.get("WHATSAPP_NUMERO", "5491161726657")
 EMAIL_DESTINO = os.environ.get("EMAIL_DESTINO", "oettecnic@gmail.com")
+
+STOPWORDS_BUSQUEDA = {
+    "y",
+    "e",
+    "o",
+    "u",
+    "de",
+    "del",
+    "la",
+    "el",
+    "los",
+    "las",
+    "con",
+    "para",
+    "en",
+    "por",
+    "a",
+}
 
 
 def normalizar_texto(texto: str) -> str:
@@ -159,12 +177,27 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
     return productos
 
 
+def _variantes_token(tok: str) -> list:
+    """Genera variantes básicas para tolerar singular/plural en español."""
+    variantes = {tok}
+    if len(tok) > 4 and tok.endswith("es"):
+        variantes.add(tok[:-2])
+    if len(tok) > 3 and tok.endswith("s"):
+        variantes.add(tok[:-1])
+    variantes.add(tok + "s")
+    variantes.add(tok + "es")
+    return [v for v in variantes if len(v) >= 2]
+
+
 def filtrar_catalogo(productos: list, consulta: str) -> list:
     q_norm = normalizar_texto(consulta)
     if not q_norm:
         return productos
 
-    tokens = q_norm.split()
+    tokens_raw = q_norm.split()
+    tokens_utiles = [t for t in tokens_raw if t not in STOPWORDS_BUSQUEDA]
+    tokens = tokens_utiles if tokens_utiles else tokens_raw
+
     resultados = []
 
     for prod in productos:
@@ -172,6 +205,7 @@ def filtrar_catalogo(productos: list, consulta: str) -> list:
             f"{prod.get('sku', '')} {prod.get('categoria', '')} {prod.get('tipo', '')} "
             f"{prod.get('nombre', '')} {prod.get('peso', '')} {prod.get('norma', '')}"
         )
+        palabras_base = base.split()
 
         puntaje = 0
         if q_norm in base:
@@ -179,15 +213,16 @@ def filtrar_catalogo(productos: list, consulta: str) -> list:
 
         coincidencias_tokens = 0
         for tok in tokens:
-            if tok in base:
+            variantes = _variantes_token(tok)
+            if any(v in base for v in variantes):
                 coincidencias_tokens += 1
-                puntaje += 15
-            elif any(tok in palabra for palabra in base.split()):
+                puntaje += 20 if tok in base else 15
+            elif any(v in palabra for v in variantes for palabra in palabras_base):
                 coincidencias_tokens += 1
-                puntaje += 8
+                puntaje += 10
 
-        minimo_requerido = len(tokens) if len(tokens) <= 2 else max(2, (len(tokens) + 1) // 2)
-        if coincidencias_tokens >= minimo_requerido and puntaje > 0:
+        if coincidencias_tokens >= 1 and puntaje > 0:
+            puntaje += coincidencias_tokens * 5
             resultados.append((puntaje, prod))
 
     resultados.sort(key=lambda par: par[0], reverse=True)
