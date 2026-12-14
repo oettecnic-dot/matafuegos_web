@@ -275,7 +275,7 @@ def _refrescar_en_segundo_plano(webhook_url: str) -> None:
     global _CATALOGO_ACTUAL, _ULTIMA_CARGA_TS, _ULTIMO_ERROR_CATALOGO, _ULTIMO_RAW_PREVIEW, _CARGA_EN_CURSO
     try:
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=25) as resp:
             raw_txt = resp.read().decode("utf-8", errors="replace")
             raw_data = json.loads(raw_txt)
             if isinstance(raw_data, str):
@@ -301,11 +301,13 @@ def _refrescar_en_segundo_plano(webhook_url: str) -> None:
 
 
 def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = False) -> list:
-    global _CARGA_EN_CURSO
+    global _CATALOGO_ACTUAL, _ULTIMA_CARGA_TS, _ULTIMO_ERROR_CATALOGO, _CARGA_EN_CURSO
     ahora = time.time()
 
     try:
         with _LOCK_CATALOGO:
+            if forzar:
+                _ULTIMA_CARGA_TS = 0.0
             tiene_cache = len(_CATALOGO_ACTUAL) > 9
             vencido = (ahora - _ULTIMA_CARGA_TS) >= TTL_CACHE_SEGUNDOS
             if (forzar or not tiene_cache or vencido) and not _CARGA_EN_CURSO:
