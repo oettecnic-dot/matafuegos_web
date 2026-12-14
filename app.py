@@ -199,31 +199,23 @@ def filtrar_catalogo(productos: list, consulta: str) -> list:
     tokens = tokens_utiles if tokens_utiles else tokens_raw
 
     resultados = []
-
     for prod in productos:
         base = prod.get("_busqueda") or normalizar_texto(
             f"{prod.get('sku', '')} {prod.get('categoria', '')} {prod.get('tipo', '')} "
             f"{prod.get('nombre', '')} {prod.get('peso', '')} {prod.get('norma', '')}"
         )
-        palabras_base = base.split()
-
         puntaje = 0
         if q_norm in base:
             puntaje += 100
 
-        coincidencias_tokens = 0
+        matches = 0
         for tok in tokens:
-            variantes = _variantes_token(tok)
-            if any(v in base for v in variantes):
-                coincidencias_tokens += 1
-                puntaje += 20 if tok in base else 15
-            elif any(v in palabra for v in variantes for palabra in palabras_base):
-                coincidencias_tokens += 1
-                puntaje += 10
+            if any(v in base for v in _variantes_token(tok)):
+                matches += 1
+                puntaje += 20
 
-        if coincidencias_tokens >= 1 and puntaje > 0:
-            puntaje += coincidencias_tokens * 5
-            resultados.append((puntaje, prod))
+        if matches >= 1:
+            resultados.append((puntaje + matches * 5, prod))
 
     resultados.sort(key=lambda par: par[0], reverse=True)
     return [prod for _, prod in resultados]
@@ -327,6 +319,25 @@ def index():
         mensaje_preview=mensaje_preview,
         cotizacion_guardada=cotizacion_guardada,
     )
+
+
+@app.route("/debug-catalogo")
+def debug_catalogo():
+    catalogo = cargar_catalogo_desde_sheets()
+    return jsonify({
+        "total_items": len(catalogo),
+        "primeros_5": [
+            {
+                "sku": p.get("sku"),
+                "categoria": p.get("categoria"),
+                "tipo": p.get("tipo"),
+                "nombre": p.get("nombre"),
+                "peso": p.get("peso"),
+                "precio": p.get("precio"),
+            }
+            for p in catalogo[:5]
+        ],
+    })
 
 
 @app.route("/health")
