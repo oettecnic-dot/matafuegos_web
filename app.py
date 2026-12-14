@@ -36,9 +36,21 @@ STOPWORDS_BUSQUEDA = {
 }
 
 
+def _limpiar_texto_crudo(val) -> str:
+    if val is None:
+        return ""
+    s = str(val).strip()
+    while len(s) >= 2 and ((s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'"))):
+        s = s[1:-1].strip()
+    s = s.replace('\\"', '"').replace("\\\\", "\\").strip()
+    while len(s) >= 2 and ((s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'"))):
+        s = s[1:-1].strip()
+    return s
+
+
 def normalizar_texto(texto: str) -> str:
     """Pasa a minúsculas, quita tildes, separa unidades pegadas (50kg -> 50 kg) y limpia puntuación."""
-    s = str(texto or "").strip().lower()
+    s = _limpiar_texto_crudo(texto).lower()
     s = "".join(
         ch for ch in unicodedata.normalize("NFD", s)
         if unicodedata.category(ch) != "Mn"
@@ -53,7 +65,7 @@ def _limpiar_numero_precio(valor) -> float:
         return 0.0
     if isinstance(valor, (int, float)):
         return float(valor)
-    txt = str(valor).strip()
+    txt = _limpiar_texto_crudo(valor)
     if not txt:
         return 0.0
     txt = txt.replace("$", "").replace("ARS", "").replace("ars", "").strip()
@@ -85,10 +97,18 @@ def _formatear_precio(valor_num: float) -> str:
     return f"${valor_num:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def _normalizar_diccionario_fila(fila: dict) -> dict:
+    limpio = {}
+    for k, v in fila.items():
+        clave_limpia = _limpiar_texto_crudo(k)
+        limpio[clave_limpia] = v
+    return limpio
+
+
 def _obtener_valor(fila: dict, claves: list, default: str = "") -> str:
     for clave in claves:
         if clave in fila and fila[clave] is not None:
-            val = str(fila[clave]).strip()
+            val = _limpiar_texto_crudo(fila[clave])
             if val != "":
                 return val
     return default
@@ -110,18 +130,40 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
     try:
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=25) as resp:
-            raw_data = json.loads(resp.read().decode("utf-8"))
+            raw_txt = resp.read().decode("utf-8", errors="replace")
+            raw_data = json.loads(raw_txt)
+            if isinstance(raw_data, str):
+                raw_data = json.loads(raw_data)
 
         filas = _extraer_filas_webhook(raw_data)
 
-        for fila in filas:
-            if not isinstance(fila, dict):
+        for fila_raw in filas:
+            if not isinstance(fila_raw, dict):
                 continue
 
-            sku = _obtener_valor(fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"])
+            fila = _normalizar_diccionario_fila(fila_raw)
+            claves_ordenadas = list(fila.keys())
+
+            sku = _obtener_valor(
+                fila,
+                ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"],
+            )
+            if not sku and len(claves_ordenadas) >= 2:
+                sku = _limpiar_texto_crudo(fila.get(claves_ordenadas[1]))
+
             categoria = _obtener_valor(fila, ["Columna_3", "Categoría", "Categoria", "categoria"])
             tipo = _obtener_valor(fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"])
-            nombre = _obtener_valor(fila, ["Columna_5", "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto", "nombre", "producto"])
+            nombre = _obtener_valor(
+                fila,
+                ["Columna_5", "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto", "nombre", "producto"],
+            )
+            if not nombre:
+                for c in claves_ordenadas:
+                    val_c = _limpiar_texto_crudo(fila.get(c))
+                    if val_c and val_c != sku and not val_c.replace(".", "").replace(",", "").isdigit():
+                        nombre = val_c
+                        break
+
             peso = _obtener_valor(fila, ["Columna_6", "Capacidad / Medida", "Capacidad", "Peso", "peso"])
             stock = _obtener_valor(fila, ["Columna_7", "Stock Actual", "Stock", "stock"])
             precio_raw = _obtener_valor(
@@ -133,11 +175,11 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
             norma = _obtener_valor(fila, ["Columna_12", "Norma / Certificación", "Norma", "norma"])
 
             sku_norm = sku.strip().upper()
+            nombre_norm = nombre.strip().upper()
             if (
                 not nombre
-                or not sku_norm
-                or sku_norm in {"SKU", "TOTAL PRODUCTOS", "ITEMS REGISTRADOS", "STOCK TOTAL DISPONIBLE"}
-                or not re.match(r"^[A-Z]{2,6}[-_ ]?\d+", sku_norm)
+                or sku_norm in {"SKU", "TOTAL PRODUCTOS", "ITEMS REGISTRADOS", "STOCK TOTAL DISPONIBLE", "CODIGO", "CÓDIGO"}
+                or nombre_norm in {"DESCRIPCION DEL PRODUCTO", "DESCRIPCIÓN DEL PRODUCTO", "PRODUCTO", "NOMBRE"}
             ):
                 continue
 
@@ -349,6 +391,8 @@ def debug_catalogo():
             raw_txt = resp.read().decode("utf-8", errors="replace")
             raw_preview = raw_txt[:500]
             parsed = json.loads(raw_txt)
+            if isinstance(parsed, str):
+                parsed = json.loads(parsed)
             filas_detectadas = len(_extraer_filas_webhook(parsed))
     except Exception as e:
         error_detalle = f"{type(e).__name__}: {e}"
