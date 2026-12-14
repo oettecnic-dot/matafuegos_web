@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -18,6 +19,8 @@ WHATSAPP_NUMERO = os.environ.get("WHATSAPP_NUMERO", "5491161726657")
 EMAIL_DESTINO = os.environ.get("EMAIL_DESTINO", "oettecnic@gmail.com")
 
 _ULTIMO_CATALOGO_VALIDO = []
+_ULTIMO_ERROR_CATALOGO = None
+_ULTIMO_RAW_PREVIEW = None
 
 STOPWORDS_BUSQUEDA = {
     "y", "e", "o", "u", "de", "del", "la", "el", "los", "las", "con", "para", "en", "por", "a",
@@ -130,117 +133,131 @@ def _buscar_precio_en_fila(fila: dict) -> float:
         "precio",
     ]
     raw_val = _obtener_valor(fila, claves_precio, default="0")
-    num = _limpiar_numero_precio(raw_val)
-    if num > 0:
-        return num
-    return 0.0
+    return _limpiar_numero_precio(raw_val)
 
 
 def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
-    global _ULTIMO_CATALOGO_VALIDO
+    global _ULTIMO_CATALOGO_VALIDO, _ULTIMO_ERROR_CATALOGO, _ULTIMO_RAW_PREVIEW
     productos = []
-    try:
-        req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw_txt = resp.read().decode("utf-8", errors="replace")
-            raw_data = json.loads(raw_txt)
-            if isinstance(raw_data, str):
-                raw_data = json.loads(raw_data)
+    ultimo_error = None
 
-        filas = _extraer_filas_webhook(raw_data)
+    for intento in range(2):
+        try:
+            req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                raw_txt = resp.read().decode("utf-8", errors="replace")
+                _ULTIMO_RAW_PREVIEW = raw_txt[:600]
+                raw_data = json.loads(raw_txt)
+                if isinstance(raw_data, str):
+                    raw_data = json.loads(raw_data)
 
-        for fila_raw in filas:
-            if not isinstance(fila_raw, dict):
-                continue
+            filas = _extraer_filas_webhook(raw_data)
+            productos_temp = []
 
-            fila = _normalizar_diccionario_fila(fila_raw)
+            for fila_raw in filas:
+                if not isinstance(fila_raw, dict):
+                    continue
 
-            sku = _obtener_valor(
-                fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo"]
-            )
-            categoria = _obtener_valor(
-                fila, ["Columna_3", "Categoría", "Categoria", "categoria"]
-            )
-            tipo = _obtener_valor(
-                fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"]
-            )
-            nombre = _obtener_valor(
-                fila,
-                [
-                    "Columna_5",
-                    "Descripción del Producto",
-                    "Descripcion del Producto",
-                    "Descripción",
-                    "Descripcion",
-                    "Nombre",
-                    "Producto",
-                    "nombre",
-                    "producto",
-                ],
-            )
-            peso = _obtener_valor(
-                fila,
-                ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
-            )
-            stock = _obtener_valor(
-                fila, ["Columna_7", "Stock Actual", "Stock", "stock"]
-            )
-            estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
-            norma = _obtener_valor(
-                fila, ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"]
-            )
+                fila = _normalizar_diccionario_fila(fila_raw)
 
-            sku_norm = sku.strip().upper()
-            nombre_norm = nombre.strip().upper()
+                sku = _obtener_valor(
+                    fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo"]
+                )
+                categoria = _obtener_valor(
+                    fila, ["Columna_3", "Categoría", "Categoria", "categoria"]
+                )
+                tipo = _obtener_valor(
+                    fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"]
+                )
+                nombre = _obtener_valor(
+                    fila,
+                    [
+                        "Columna_5",
+                        "Descripción del Producto",
+                        "Descripcion del Producto",
+                        "Descripción",
+                        "Descripcion",
+                        "Nombre",
+                        "Producto",
+                        "nombre",
+                        "producto",
+                    ],
+                )
+                peso = _obtener_valor(
+                    fila,
+                    ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
+                )
+                stock = _obtener_valor(
+                    fila, ["Columna_7", "Stock Actual", "Stock", "stock"]
+                )
+                estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
+                norma = _obtener_valor(
+                    fila, ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"]
+                )
 
-            if (
-                not nombre
-                or nombre_norm in {
-                    "NORMA / CERTIFICACIÓN",
-                    "NORMA / CERTIFICACION",
-                    "NORMA",
-                    "DESCRIPCIÓN DEL PRODUCTO",
-                    "DESCRIPCION DEL PRODUCTO",
-                    "PRODUCTO",
-                    "NOMBRE",
-                }
-                or sku_norm in {
-                    "SKU",
-                    "TOTAL PRODUCTOS",
-                    "ITEMS REGISTRADOS",
-                    "STOCK TOTAL DISPONIBLE",
-                    "CODIGO",
-                    "CÓDIGO",
-                }
-            ):
-                continue
+                sku_norm = sku.strip().upper()
+                nombre_norm = nombre.strip().upper()
 
-            precio_num = _buscar_precio_en_fila(fila)
-            precio_str = _formatear_precio(precio_num)
-            texto_busqueda = normalizar_texto(
-                f"{sku} {categoria} {tipo} {nombre} {peso} {norma} {estado}"
-            )
+                if (
+                    not nombre
+                    or nombre_norm in {
+                        "NORMA / CERTIFICACIÓN",
+                        "NORMA / CERTIFICACION",
+                        "NORMA",
+                        "DESCRIPCIÓN DEL PRODUCTO",
+                        "DESCRIPCION DEL PRODUCTO",
+                        "PRODUCTO",
+                        "NOMBRE",
+                    }
+                    or sku_norm in {
+                        "SKU",
+                        "TOTAL PRODUCTOS",
+                        "ITEMS REGISTRADOS",
+                        "STOCK TOTAL DISPONIBLE",
+                        "CODIGO",
+                        "CÓDIGO",
+                    }
+                ):
+                    continue
 
-            productos.append({
-                "sku": sku,
-                "categoria": categoria,
-                "tipo": tipo,
-                "nombre": nombre,
-                "peso": peso,
-                "stock": stock,
-                "precio_num": precio_num,
-                "precio_str": precio_str,
-                "precio": precio_str,
-                "estado": estado,
-                "norma": norma,
-                "_busqueda": texto_busqueda,
-            })
+                precio_num = _buscar_precio_en_fila(fila)
+                precio_str = _formatear_precio(precio_num)
+                texto_busqueda = normalizar_texto(
+                    f"{sku} {categoria} {tipo} {nombre} {peso} {norma} {estado}"
+                )
 
-        if len(productos) > 9:
-            _ULTIMO_CATALOGO_VALIDO = productos
-        print(f"[CATALOGO] Productos cargados desde Sheets: {len(productos)}")
-    except Exception as e:
-        print(f"[CATALOGO] Error al leer Apps Script ({webhook_url}): {e}")
+                productos_temp.append({
+                    "sku": sku,
+                    "categoria": categoria,
+                    "tipo": tipo,
+                    "nombre": nombre,
+                    "peso": peso,
+                    "stock": stock,
+                    "precio_num": precio_num,
+                    "precio_str": precio_str,
+                    "precio": precio_str,
+                    "estado": estado,
+                    "norma": norma,
+                    "_busqueda": texto_busqueda,
+                })
+
+            if productos_temp:
+                productos = productos_temp
+                ultimo_error = None
+                break
+            else:
+                ultimo_error = f"Sin filas válidas (filas_raw={len(filas)})"
+        except Exception as e:
+            ultimo_error = f"{type(e).__name__}: {e}"
+            print(f"[CATALOGO] Intento {intento + 1} falló: {ultimo_error}")
+            if intento == 0:
+                time.sleep(1)
+
+    _ULTIMO_ERROR_CATALOGO = ultimo_error
+
+    if len(productos) > 9:
+        _ULTIMO_CATALOGO_VALIDO = productos
+    print(f"[CATALOGO] Productos cargados desde Sheets: {len(productos)}")
 
     if len(productos) > 9:
         return productos
@@ -424,6 +441,8 @@ def debug_catalogo():
     catalogo = cargar_catalogo_desde_sheets()
     return jsonify({
         "total_items": len(catalogo),
+        "ultimo_error": _ULTIMO_ERROR_CATALOGO,
+        "ultimo_raw_preview": _ULTIMO_RAW_PREVIEW,
         "primeros_5": catalogo[:5],
     })
 
