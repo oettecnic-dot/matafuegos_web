@@ -40,12 +40,13 @@ def _limpiar_texto_crudo(val) -> str:
     if val is None:
         return ""
     s = str(val).strip()
-    while len(s) >= 2 and ((s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'"))):
-        s = s[1:-1].strip()
     s = s.replace('\\"', '"').replace("\\\\", "\\").strip()
-    while len(s) >= 2 and ((s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'"))):
+    while len(s) >= 2 and (
+        (s.startswith('"') and s.endswith('"'))
+        or (s.startswith("'") and s.endswith("'"))
+    ):
         s = s[1:-1].strip()
-    return s
+    return s.strip()
 
 
 def normalizar_texto(texto: str) -> str:
@@ -142,44 +143,79 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
                 continue
 
             fila = _normalizar_diccionario_fila(fila_raw)
-            claves_ordenadas = list(fila.keys())
 
             sku = _obtener_valor(
                 fila,
-                ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"],
+                ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo"],
             )
-            if not sku and len(claves_ordenadas) >= 2:
-                sku = _limpiar_texto_crudo(fila.get(claves_ordenadas[1]))
-
-            categoria = _obtener_valor(fila, ["Columna_3", "Categoría", "Categoria", "categoria"])
-            tipo = _obtener_valor(fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"])
+            categoria = _obtener_valor(
+                fila,
+                ["Columna_3", "Categoría", "Categoria", "categoria"],
+            )
+            tipo = _obtener_valor(
+                fila,
+                ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"],
+            )
             nombre = _obtener_valor(
                 fila,
-                ["Columna_5", "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto", "nombre", "producto"],
+                [
+                    "Columna_5",
+                    "Descripción del Producto",
+                    "Descripcion del Producto",
+                    "Descripción",
+                    "Descripcion",
+                    "Nombre",
+                    "Producto",
+                    "nombre",
+                    "producto",
+                ],
             )
-            if not nombre:
-                for c in claves_ordenadas:
-                    val_c = _limpiar_texto_crudo(fila.get(c))
-                    if val_c and val_c != sku and not val_c.replace(".", "").replace(",", "").isdigit():
-                        nombre = val_c
-                        break
-
-            peso = _obtener_valor(fila, ["Columna_6", "Capacidad / Medida", "Capacidad", "Peso", "peso"])
-            stock = _obtener_valor(fila, ["Columna_7", "Stock Actual", "Stock", "stock"])
+            peso = _obtener_valor(
+                fila,
+                [
+                    "Columna_6",
+                    "Capacidad / Medida",
+                    "Capacidad",
+                    "Medida",
+                    "Peso",
+                    "Kilos",
+                    "peso",
+                ],
+            )
+            stock = _obtener_valor(
+                fila,
+                ["Columna_7", "Stock Actual", "Stock", "stock"],
+            )
             precio_raw = _obtener_valor(
                 fila,
-                ["Columna_10", "Precio Venta", "Precio ($)", "Precio", "precio_venta", "precio"],
+                [
+                    "Columna_10",
+                    "Precio Venta",
+                    "Precio ($)",
+                    "Precio Unitario",
+                    "Precio",
+                    "precio_venta",
+                    "precio",
+                ],
                 default="0",
             )
-            estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
-            norma = _obtener_valor(fila, ["Columna_12", "Norma / Certificación", "Norma", "norma"])
+            estado = _obtener_valor(
+                fila,
+                ["Columna_11", "Estado", "estado"],
+            )
+            norma = _obtener_valor(
+                fila,
+                ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"],
+            )
 
             sku_norm = sku.strip().upper()
             nombre_norm = nombre.strip().upper()
+
+            # Evita filas de encabezado o resúmenes, y evita tomar una norma como nombre si no hay descripción
             if (
                 not nombre
+                or nombre_norm in {"NORMA / CERTIFICACIÓN", "NORMA / CERTIFICACION", "NORMA", "DESCRIPCIÓN DEL PRODUCTO", "DESCRIPCION DEL PRODUCTO", "PRODUCTO", "NOMBRE"}
                 or sku_norm in {"SKU", "TOTAL PRODUCTOS", "ITEMS REGISTRADOS", "STOCK TOTAL DISPONIBLE", "CODIGO", "CÓDIGO"}
-                or nombre_norm in {"DESCRIPCION DEL PRODUCTO", "DESCRIPCIÓN DEL PRODUCTO", "PRODUCTO", "NOMBRE"}
             ):
                 continue
 
@@ -378,34 +414,6 @@ def index():
         mensaje_preview=mensaje_preview,
         cotizacion_guardada=cotizacion_guardada,
     )
-
-
-@app.route("/debug-catalogo")
-def debug_catalogo():
-    error_detalle = None
-    raw_preview = None
-    filas_detectadas = 0
-    try:
-        req = urllib.request.Request(WEBHOOK_URL, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            raw_txt = resp.read().decode("utf-8", errors="replace")
-            raw_preview = raw_txt[:500]
-            parsed = json.loads(raw_txt)
-            if isinstance(parsed, str):
-                parsed = json.loads(parsed)
-            filas_detectadas = len(_extraer_filas_webhook(parsed))
-    except Exception as e:
-        error_detalle = f"{type(e).__name__}: {e}"
-
-    catalogo = cargar_catalogo_desde_sheets()
-    return jsonify({
-        "webhook_url": WEBHOOK_URL,
-        "error_detalle": error_detalle,
-        "filas_detectadas": filas_detectadas,
-        "raw_preview": raw_preview,
-        "total_items": len(catalogo),
-        "primeros_5": catalogo[:5],
-    })
 
 
 @app.route("/health")
