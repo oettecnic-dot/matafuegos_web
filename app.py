@@ -94,6 +94,17 @@ def _obtener_valor(fila: dict, claves: list, default: str = "") -> str:
     return default
 
 
+def _extraer_filas_webhook(raw_data) -> list:
+    if isinstance(raw_data, list):
+        return raw_data
+    if isinstance(raw_data, dict):
+        for clave in ("items", "data", "rows", "productos", "catalogo", "records"):
+            val = raw_data.get(clave)
+            if isinstance(val, list):
+                return val
+    return []
+
+
 def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
     productos = []
     try:
@@ -101,16 +112,16 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
         with urllib.request.urlopen(req, timeout=25) as resp:
             raw_data = json.loads(resp.read().decode("utf-8"))
 
-        filas = raw_data if isinstance(raw_data, list) else raw_data.get("items", raw_data.get("data", []))
+        filas = _extraer_filas_webhook(raw_data)
 
         for fila in filas:
             if not isinstance(fila, dict):
                 continue
 
-            sku = _obtener_valor(fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo"])
+            sku = _obtener_valor(fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"])
             categoria = _obtener_valor(fila, ["Columna_3", "Categoría", "Categoria", "categoria"])
             tipo = _obtener_valor(fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"])
-            nombre = _obtener_valor(fila, ["Columna_5", "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto"])
+            nombre = _obtener_valor(fila, ["Columna_5", "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto", "nombre", "producto"])
             peso = _obtener_valor(fila, ["Columna_6", "Capacidad / Medida", "Capacidad", "Peso", "peso"])
             stock = _obtener_valor(fila, ["Columna_7", "Stock Actual", "Stock", "stock"])
             precio_raw = _obtener_valor(
@@ -190,21 +201,27 @@ def _variantes_token(tok: str) -> list:
 
 
 def filtrar_catalogo(productos: list, consulta: str) -> list:
-    q_norm = normalizar_texto(consulta)
+    consulta_limpia = (consulta or "").strip()
+    q_norm = normalizar_texto(consulta_limpia)
     if not q_norm:
         return productos
 
+    q_compacto = re.sub(r"[^a-z0-9]+", "", consulta_limpia.lower())
     tokens_raw = q_norm.split()
     tokens_utiles = [t for t in tokens_raw if t not in STOPWORDS_BUSQUEDA]
     tokens = tokens_utiles if tokens_utiles else tokens_raw
 
     resultados = []
     for prod in productos:
+        sku_compacto = re.sub(r"[^a-z0-9]+", "", str(prod.get("sku", "")).lower())
         base = prod.get("_busqueda") or normalizar_texto(
             f"{prod.get('sku', '')} {prod.get('categoria', '')} {prod.get('tipo', '')} "
             f"{prod.get('nombre', '')} {prod.get('peso', '')} {prod.get('norma', '')}"
         )
+
         puntaje = 0
+        if q_compacto and q_compacto in sku_compacto:
+            puntaje += 200
         if q_norm in base:
             puntaje += 100
 
@@ -214,7 +231,7 @@ def filtrar_catalogo(productos: list, consulta: str) -> list:
                 matches += 1
                 puntaje += 20
 
-        if matches >= 1:
+        if matches >= 1 or puntaje > 0:
             resultados.append((puntaje + matches * 5, prod))
 
     resultados.sort(key=lambda par: par[0], reverse=True)
@@ -323,20 +340,27 @@ def index():
 
 @app.route("/debug-catalogo")
 def debug_catalogo():
+    error_detalle = None
+    raw_preview = None
+    filas_detectadas = 0
+    try:
+        req = urllib.request.Request(WEBHOOK_URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            raw_txt = resp.read().decode("utf-8", errors="replace")
+            raw_preview = raw_txt[:500]
+            parsed = json.loads(raw_txt)
+            filas_detectadas = len(_extraer_filas_webhook(parsed))
+    except Exception as e:
+        error_detalle = f"{type(e).__name__}: {e}"
+
     catalogo = cargar_catalogo_desde_sheets()
     return jsonify({
+        "webhook_url": WEBHOOK_URL,
+        "error_detalle": error_detalle,
+        "filas_detectadas": filas_detectadas,
+        "raw_preview": raw_preview,
         "total_items": len(catalogo),
-        "primeros_5": [
-            {
-                "sku": p.get("sku"),
-                "categoria": p.get("categoria"),
-                "tipo": p.get("tipo"),
-                "nombre": p.get("nombre"),
-                "peso": p.get("peso"),
-                "precio": p.get("precio"),
-            }
-            for p in catalogo[:5]
-        ],
+        "primeros_5": catalogo[:5],
     })
 
 
