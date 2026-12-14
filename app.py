@@ -58,6 +58,10 @@ def normalizar_texto(texto: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _clave_canonica(clave: str) -> str:
+    return normalizar_texto(clave)
+
+
 def _limpiar_numero_precio(valor) -> float:
     if valor is None:
         return 0.0
@@ -66,7 +70,9 @@ def _limpiar_numero_precio(valor) -> float:
     txt = _limpiar_texto_crudo(valor)
     if not txt:
         return 0.0
-    if re.search(r"\b(kg|g|gr|lts?|l|ml|mm|cm|iram|dps|opds|nfpa|gcba)\b", txt.lower()) and "$" not in txt:
+    if "%" in txt:
+        return 0.0
+    if re.search(r"\b(kg|g|gr|lts?|l|ml|mm|cm|iram|dps|opds|nfpa|gcba|bar)\b", txt.lower()) and "$" not in txt:
         return 0.0
     txt = txt.replace("$", "").replace("ARS", "").replace("ars", "").replace(" ", "").strip()
     if "." in txt and "," in txt:
@@ -102,15 +108,25 @@ def _formatear_precio(valor_num: float) -> str:
 
 
 def _normalizar_diccionario_fila(fila: dict) -> dict:
-    return {_limpiar_texto_crudo(k): v for k, v in fila.items()}
+    normalizada = {}
+    for k, v in fila.items():
+        clave_limpia = _limpiar_texto_crudo(k)
+        if clave_limpia:
+            normalizada[clave_limpia] = v
+            canon = _clave_canonica(clave_limpia)
+            if canon and canon not in normalizada:
+                normalizada[canon] = v
+    return normalizada
 
 
 def _obtener_valor(fila: dict, claves: list, default: str = "") -> str:
     for clave in claves:
-        if clave in fila and fila[clave] is not None:
-            val = _limpiar_texto_crudo(fila[clave])
-            if val != "":
-                return val
+        candidatos = [clave, _clave_canonica(clave)]
+        for cand in candidatos:
+            if cand in fila and fila[cand] is not None:
+                val = _limpiar_texto_crudo(fila[cand])
+                if val != "":
+                    return val
     return default
 
 
@@ -126,29 +142,42 @@ def _extraer_filas_webhook(raw_data) -> list:
 
 
 def _buscar_precio_en_fila(fila: dict) -> float:
-    claves_prioritarias = [
-        "Columna_10", "Columna_9", "Columna_8", "Columna_11", "Columna_12",
-        "Columna_13", "Columna_14", "Columna_15",
-        "Precio Venta", "Precio ($)", "Precio Unitario", "Importe", "Valor",
-        "Precio", "precio_venta", "precio",
+    claves_precio_venta = [
+        "Precio Venta",
+        "precio_venta",
+        "Precio de Venta",
+        "Precio ($)",
+        "Precio Unitario",
+        "Precio",
+        "precio",
+        "Importe",
+        "Valor",
+        "Columna_10",
     ]
-    for clave in claves_prioritarias:
-        if clave in fila and fila[clave] is not None:
-            num = _limpiar_numero_precio(fila[clave])
-            if num > 0:
-                return num
+    for clave in claves_precio_venta:
+        for cand in (clave, _clave_canonica(clave)):
+            if cand in fila and fila[cand] is not None:
+                num = _limpiar_numero_precio(fila[cand])
+                if num > 0:
+                    return num
 
     claves_excluidas = {
-        "Columna_2", "Columna_3", "Columna_4", "Columna_5", "Columna_6", "Columna_7",
-        "SKU", "Sku", "sku", "Código", "Codigo", "codigo",
-        "Categoría", "Categoria", "categoria",
-        "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo",
-        "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto",
-        "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso",
-        "Stock Actual", "Stock", "stock",
+        _clave_canonica(c)
+        for c in [
+            "SKU", "Sku", "sku", "Código", "Codigo", "codigo",
+            "Categoría", "Categoria", "categoria",
+            "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo",
+            "Descripción del Producto", "Descripcion del Producto", "Descripción Del Producto",
+            "Nombre", "Producto",
+            "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso",
+            "Stock Actual", "Stock", "stock",
+            "Costo Unit.", "Costo Unitario", "Costo", "Margen %", "Margen",
+            "Estado", "estado",
+            "Norma / Certificación", "Norma / Certificacion", "Norma", "norma",
+        ]
     }
     for clave, val in fila.items():
-        if clave in claves_excluidas or val is None:
+        if _clave_canonica(clave) in claves_excluidas or val is None:
             continue
         num = _limpiar_numero_precio(val)
         if num > 0:
@@ -186,18 +215,18 @@ def _parsear_filas_a_productos(filas: list) -> list:
         fila = _normalizar_diccionario_fila(fila_raw)
 
         sku = _obtener_valor(
-            fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"]
+            fila, ["Sku", "SKU", "sku", "Código", "Codigo", "codigo"]
         )
         categoria = _obtener_valor(
-            fila, ["Columna_3", "Categoría", "Categoria", "categoria"]
+            fila, ["Categoría", "Categoria", "categoria"]
         )
         tipo = _obtener_valor(
-            fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"]
+            fila, ["Subcategoria / Tipo", "Subcategoría / Tipo", "Subcategoria/Tipo", "Tipo", "tipo"]
         )
         nombre = _obtener_valor(
             fila,
             [
-                "Columna_5",
+                "Descripción Del Producto",
                 "Descripción del Producto",
                 "Descripcion del Producto",
                 "Descripción",
@@ -208,28 +237,24 @@ def _parsear_filas_a_productos(filas: list) -> list:
                 "producto",
             ],
         )
-        if not nombre:
-            nombre = _obtener_valor(
-                fila, ["Columna_12", "Norma / Certificación", "Norma", "Columna_4", "Columna_3"]
-            )
-
         peso = _obtener_valor(
             fila,
-            ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
+            ["Capacidad / Medida", "Capacidad/Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
         )
         stock = _obtener_valor(
-            fila, ["Columna_7", "Stock Actual", "Stock", "stock"]
+            fila, ["Stock Actual", "Stock", "stock"]
         )
-        estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
+        estado = _obtener_valor(fila, ["Estado", "estado"])
         norma = _obtener_valor(
-            fila, ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"]
+            fila, ["Norma / Certificación", "Norma / Certificacion", "Norma/Certificación", "Norma", "norma"]
         )
 
         sku_norm = sku.strip().upper()
         nombre_norm = nombre.strip().upper()
 
         if (
-            not nombre
+            not sku
+            or not nombre
             or nombre_norm in {
                 "DESCRIPCIÓN DEL PRODUCTO",
                 "DESCRIPCION DEL PRODUCTO",
@@ -239,8 +264,11 @@ def _parsear_filas_a_productos(filas: list) -> list:
             or sku_norm in {
                 "SKU",
                 "TOTAL PRODUCTOS",
-                "ITEMS REGISTRADOS",
+                "CATEGORÍAS ACTIVAS",
+                "CATEGORIAS ACTIVAS",
                 "STOCK TOTAL DISPONIBLE",
+                "PRECIO PROMEDIO VENTA",
+                "ITEMS REGISTRADOS",
                 "CODIGO",
                 "CÓDIGO",
             }
