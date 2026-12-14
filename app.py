@@ -37,7 +37,7 @@ def _limpiar_texto_crudo(val) -> str:
     if val is None:
         return ""
     s = str(val).strip()
-    for _ in range(3):
+    for _ in range(4):
         s = s.replace('\\"', '"').replace("\\\\", "\\").strip()
         while len(s) >= 2 and (
             (s.startswith('"') and s.endswith('"'))
@@ -145,6 +145,7 @@ def _buscar_precio_en_fila(fila: dict) -> float:
     claves_precio_venta = [
         "Precio Venta",
         "precio_venta",
+        "precioVenta",
         "Precio de Venta",
         "Precio ($)",
         "Precio Unitario",
@@ -152,7 +153,6 @@ def _buscar_precio_en_fila(fila: dict) -> float:
         "precio",
         "Importe",
         "Valor",
-        "Columna_10",
     ]
     for clave in claves_precio_venta:
         for cand in (clave, _clave_canonica(clave)):
@@ -166,12 +166,13 @@ def _buscar_precio_en_fila(fila: dict) -> float:
         for c in [
             "SKU", "Sku", "sku", "Código", "Codigo", "codigo",
             "Categoría", "Categoria", "categoria",
-            "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo",
+            "Subcategoría / Tipo", "Subcategoria / Tipo", "Subcategoria/Tipo", "Tipo", "tipo",
             "Descripción del Producto", "Descripcion del Producto", "Descripción Del Producto",
-            "Nombre", "Producto",
-            "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso",
+            "Descripcion", "Descripción", "Nombre", "Producto",
+            "Capacidad / Medida", "Capacidad/Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso",
             "Stock Actual", "Stock", "stock",
-            "Costo Unit.", "Costo Unitario", "Costo", "Margen %", "Margen",
+            "Costo Unit.", "Costo Unitario", "Costo", "costo", "costo_unitario",
+            "Margen %", "Margen", "margen", "margen_pct",
             "Estado", "estado",
             "Norma / Certificación", "Norma / Certificacion", "Norma", "norma",
         ]
@@ -221,7 +222,7 @@ def _parsear_filas_a_productos(filas: list) -> list:
             fila, ["Categoría", "Categoria", "categoria"]
         )
         tipo = _obtener_valor(
-            fila, ["Subcategoria / Tipo", "Subcategoría / Tipo", "Subcategoria/Tipo", "Tipo", "tipo"]
+            fila, ["Subcategoria / Tipo", "Subcategoría / Tipo", "Subcategoria/Tipo", "subcategoria", "Tipo", "tipo"]
         )
         nombre = _obtener_valor(
             fila,
@@ -231,6 +232,7 @@ def _parsear_filas_a_productos(filas: list) -> list:
                 "Descripcion del Producto",
                 "Descripción",
                 "Descripcion",
+                "descripcion",
                 "Nombre",
                 "Producto",
                 "nombre",
@@ -239,7 +241,7 @@ def _parsear_filas_a_productos(filas: list) -> list:
         )
         peso = _obtener_valor(
             fila,
-            ["Capacidad / Medida", "Capacidad/Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
+            ["Capacidad / Medida", "Capacidad/Medida", "capacidad", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
         )
         stock = _obtener_valor(
             fila, ["Stock Actual", "Stock", "stock"]
