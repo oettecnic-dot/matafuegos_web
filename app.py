@@ -33,10 +33,31 @@ STOPWORDS_BUSQUEDA = {
 }
 
 
-def _limpiar_texto_crudo(val) -> str:
-    if val is None:
+def _extraer_primitivo(val):
+    if val is None or isinstance(val, (str, int, float, bool)):
+        return val
+    if isinstance(val, dict):
+        for k in ("value", "val", "text", "label", "v"):
+            if k in val and val[k] is not None:
+                return _extraer_primitivo(val[k])
+        for v in val.values():
+            if v is not None and str(v).strip() != "":
+                return _extraer_primitivo(v)
         return ""
-    s = str(val).strip()
+    if isinstance(val, (list, tuple)):
+        for item in val:
+            res = _extraer_primitivo(item)
+            if res is not None and str(res).strip() != "":
+                return res
+        return ""
+    return str(val)
+
+
+def _limpiar_texto_crudo(val) -> str:
+    prim = _extraer_primitivo(val)
+    if prim is None:
+        return ""
+    s = str(prim).strip()
     for _ in range(4):
         s = s.replace('\\"', '"').replace("\\\\", "\\").strip()
         while len(s) >= 2 and (
@@ -63,11 +84,12 @@ def _clave_canonica(clave: str) -> str:
 
 
 def _limpiar_numero_precio(valor) -> float:
-    if valor is None:
+    prim = _extraer_primitivo(valor)
+    if prim is None:
         return 0.0
-    if isinstance(valor, (int, float)):
-        return float(valor)
-    txt = _limpiar_texto_crudo(valor)
+    if isinstance(prim, (int, float)):
+        return float(prim)
+    txt = _limpiar_texto_crudo(prim)
     if not txt:
         return 0.0
     if "%" in txt:
@@ -208,12 +230,42 @@ def _catalogo_respaldo() -> list:
     return respaldo
 
 
+def _fila_lista_a_dict(fila_lista: list) -> dict:
+    # Soporta fila de 11 columnas (B..L: indices 0..10) o 12+ columnas (A..L: desplaza si indice 0 esta vacio)
+    if len(fila_lista) >= 12 and _limpiar_texto_crudo(fila_lista[0]) == "":
+        cols = fila_lista[1:12]
+    else:
+        cols = fila_lista[:11]
+
+    def _at(idx):
+        return cols[idx] if idx < len(cols) else ""
+
+    return {
+        "Sku": _at(0),
+        "Categoría": _at(1),
+        "Subcategoria / Tipo": _at(2),
+        "Descripción Del Producto": _at(3),
+        "Capacidad / Medida": _at(4),
+        "Stock Actual": _at(5),
+        "Costo Unit.": _at(6),
+        "Margen %": _at(7),
+        "Precio Venta": _at(8),
+        "Estado": _at(9),
+        "Norma / Certificación": _at(10),
+    }
+
+
 def _parsear_filas_a_productos(filas: list) -> list:
     productos = []
     for fila_raw in filas:
-        if not isinstance(fila_raw, dict):
+        if isinstance(fila_raw, (list, tuple)):
+            fila_dict = _fila_lista_a_dict(list(fila_raw))
+        elif isinstance(fila_raw, dict):
+            fila_dict = fila_raw
+        else:
             continue
-        fila = _normalizar_diccionario_fila(fila_raw)
+
+        fila = _normalizar_diccionario_fila(fila_dict)
 
         sku = _obtener_valor(
             fila, ["Sku", "SKU", "sku", "Código", "Codigo", "codigo"]
