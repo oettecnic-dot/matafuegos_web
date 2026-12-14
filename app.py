@@ -61,6 +61,8 @@ def _limpiar_numero_precio(valor) -> float:
     txt = _limpiar_texto_crudo(valor)
     if not txt:
         return 0.0
+    if re.search(r"\b(kg|g|gr|lts?|l|ml|mm|cm|iram|dps|opds|nfpa)\b", txt.lower()) and "$" not in txt:
+        return 0.0
     txt = txt.replace("$", "").replace("ARS", "").replace("ars", "").replace(" ", "").strip()
     if "." in txt and "," in txt:
         txt = txt.replace(".", "").replace(",", ".")
@@ -119,7 +121,7 @@ def _extraer_filas_webhook(raw_data) -> list:
 
 
 def _buscar_precio_en_fila(fila: dict) -> float:
-    claves_precio = [
+    claves_prioritarias = [
         "Columna_10",
         "Columna_9",
         "Columna_8",
@@ -134,8 +136,29 @@ def _buscar_precio_en_fila(fila: dict) -> float:
         "precio_venta",
         "precio",
     ]
-    raw_val = _obtener_valor(fila, claves_precio, default="0")
-    return _limpiar_numero_precio(raw_val)
+    for clave in claves_prioritarias:
+        if clave in fila and fila[clave] is not None:
+            num = _limpiar_numero_precio(fila[clave])
+            if num > 0:
+                return num
+
+    claves_excluidas = {
+        "Columna_2", "Columna_3", "Columna_4", "Columna_5", "Columna_6", "Columna_7",
+        "SKU", "Sku", "sku", "Código", "Codigo", "codigo",
+        "Categoría", "Categoria", "categoria",
+        "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo",
+        "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto",
+        "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso",
+        "Stock Actual", "Stock", "stock",
+    }
+    for clave, val in fila.items():
+        if clave in claves_excluidas or val is None:
+            continue
+        num = _limpiar_numero_precio(val)
+        if num > 0:
+            return num
+
+    return 0.0
 
 
 def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = False) -> list:
@@ -148,7 +171,7 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
     productos = []
     try:
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=20) as resp:
             raw_txt = resp.read().decode("utf-8", errors="replace")
             _ULTIMO_RAW_PREVIEW = raw_txt[:600]
             raw_data = json.loads(raw_txt)
@@ -448,5 +471,5 @@ def health():
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
+    port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
