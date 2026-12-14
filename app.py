@@ -22,7 +22,7 @@ _ULTIMO_CATALOGO_VALIDO = []
 _ULTIMA_CARGA_TS = 0.0
 _ULTIMO_ERROR_CATALOGO = None
 _ULTIMO_RAW_PREVIEW = None
-TTL_CACHE_SEGUNDOS = 120
+TTL_CACHE_SEGUNDOS = 180
 
 STOPWORDS_BUSQUEDA = {
     "y", "e", "o", "u", "de", "del", "la", "el", "los", "las", "con", "para", "en", "por", "a",
@@ -33,12 +33,13 @@ def _limpiar_texto_crudo(val) -> str:
     if val is None:
         return ""
     s = str(val).strip()
-    s = s.replace('\\"', '"').replace("\\\\", "\\").strip()
-    while len(s) >= 2 and (
-        (s.startswith('"') and s.endswith('"'))
-        or (s.startswith("'") and s.endswith("'"))
-    ):
-        s = s[1:-1].strip()
+    for _ in range(3):
+        s = s.replace('\\"', '"').replace("\\\\", "\\").strip()
+        while len(s) >= 2 and (
+            (s.startswith('"') and s.endswith('"'))
+            or (s.startswith("'") and s.endswith("'"))
+        ):
+            s = s[1:-1].strip()
     return s.strip()
 
 
@@ -61,7 +62,7 @@ def _limpiar_numero_precio(valor) -> float:
     txt = _limpiar_texto_crudo(valor)
     if not txt:
         return 0.0
-    if re.search(r"\b(kg|g|gr|lts?|l|ml|mm|cm|iram|dps|opds|nfpa)\b", txt.lower()) and "$" not in txt:
+    if re.search(r"\b(kg|g|gr|lts?|l|ml|mm|cm|iram|dps|opds|nfpa|gcba)\b", txt.lower()) and "$" not in txt:
         return 0.0
     txt = txt.replace("$", "").replace("ARS", "").replace("ars", "").replace(" ", "").strip()
     if "." in txt and "," in txt:
@@ -122,19 +123,10 @@ def _extraer_filas_webhook(raw_data) -> list:
 
 def _buscar_precio_en_fila(fila: dict) -> float:
     claves_prioritarias = [
-        "Columna_10",
-        "Columna_9",
-        "Columna_8",
-        "Columna_11",
-        "Columna_12",
-        "Precio Venta",
-        "Precio ($)",
-        "Precio Unitario",
-        "Importe",
-        "Valor",
-        "Precio",
-        "precio_venta",
-        "precio",
+        "Columna_10", "Columna_9", "Columna_8", "Columna_11", "Columna_12",
+        "Columna_13", "Columna_14", "Columna_15",
+        "Precio Venta", "Precio ($)", "Precio Unitario", "Importe", "Valor",
+        "Precio", "precio_venta", "precio",
     ]
     for clave in claves_prioritarias:
         if clave in fila and fila[clave] is not None:
@@ -171,7 +163,7 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
     productos = []
     try:
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with urllib.request.urlopen(req, timeout=25) as resp:
             raw_txt = resp.read().decode("utf-8", errors="replace")
             _ULTIMO_RAW_PREVIEW = raw_txt[:600]
             raw_data = json.loads(raw_txt)
@@ -187,7 +179,7 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
             fila = _normalizar_diccionario_fila(fila_raw)
 
             sku = _obtener_valor(
-                fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo"]
+                fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"]
             )
             categoria = _obtener_valor(
                 fila, ["Columna_3", "Categoría", "Categoria", "categoria"]
@@ -209,6 +201,9 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
                     "producto",
                 ],
             )
+            if not nombre:
+                nombre = _obtener_valor(fila, ["Columna_12", "Norma / Certificación", "Norma", "Columna_4", "Columna_3"])
+
             peso = _obtener_valor(
                 fila,
                 ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
@@ -227,9 +222,6 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
             if (
                 not nombre
                 or nombre_norm in {
-                    "NORMA / CERTIFICACIÓN",
-                    "NORMA / CERTIFICACION",
-                    "NORMA",
                     "DESCRIPCIÓN DEL PRODUCTO",
                     "DESCRIPCION DEL PRODUCTO",
                     "PRODUCTO",
