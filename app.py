@@ -3,6 +3,7 @@ import os
 import re
 import threading
 import time
+import traceback
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -158,15 +159,15 @@ def _buscar_precio_en_fila(fila: dict) -> float:
 
 def _catalogo_respaldo() -> list:
     respaldo = [
-        {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
-        {"sku": "MAT-0004", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC Manual", "peso": "10 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
-        {"sku": "REC-0015", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 5kg", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-        {"sku": "REC-0018", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 10kg", "peso": "10 kg", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-        {"sku": "REC-0020", "categoria": "Recargas", "tipo": "Prueba Hidráulica", "nombre": "Ensayo Presión Hidrostática Quinquenal", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-        {"sku": "SEG-0101", "categoria": "Seguridad", "tipo": "Iluminación", "nombre": "Luz de Emergencia LED 60 Leds Autonomía 6hs", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-        {"sku": "CAR-0201", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Señalización Salida / Emergencia Fotoluminiscente", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-        {"sku": "CAR-0202", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Chapa Matafuego ABC reglamentario", "peso": "25x25 cm", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
-        {"sku": "SEG-0105", "categoria": "Seguridad", "tipo": "Accesorios", "nombre": "Soporte Baliza / Gancho Pared para Matafuego", "peso": "Unidad", "precio_num": 0, "precio_str": "A consultar", "norma": ""},
+        {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": "IRAM 3523 / DPS"},
+        {"sku": "MAT-0004", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC Manual", "peso": "10 kg", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": "IRAM 3523 / DPS"},
+        {"sku": "REC-0015", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 5kg", "peso": "5 kg", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": ""},
+        {"sku": "REC-0018", "categoria": "Recargas", "tipo": "Mantenimiento", "nombre": "Servicio Recarga Polvo ABC 10kg", "peso": "10 kg", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": ""},
+        {"sku": "REC-0020", "categoria": "Recargas", "tipo": "Prueba Hidráulica", "nombre": "Ensayo Presión Hidrostática Quinquenal", "peso": "Unidad", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": ""},
+        {"sku": "SEG-0101", "categoria": "Seguridad", "tipo": "Iluminación", "nombre": "Luz de Emergencia LED 60 Leds Autonomía 6hs", "peso": "Unidad", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": ""},
+        {"sku": "CAR-0201", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Señalización Salida / Emergencia Fotoluminiscente", "peso": "Unidad", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": ""},
+        {"sku": "CAR-0202", "categoria": "Cartelería", "tipo": "Señalización", "nombre": "Cartel Chapa Matafuego ABC reglamentario", "peso": "25x25 cm", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": ""},
+        {"sku": "SEG-0105", "categoria": "Seguridad", "tipo": "Accesorios", "nombre": "Soporte Baliza / Gancho Pared para Matafuego", "peso": "Unidad", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": ""},
     ]
     for item in respaldo:
         item["precio"] = item["precio_str"]
@@ -175,6 +176,99 @@ def _catalogo_respaldo() -> list:
             f"{item['sku']} {item['categoria']} {item['tipo']} {item['nombre']} {item['peso']} {item['norma']}"
         )
     return respaldo
+
+
+def _parsear_filas_a_productos(filas: list) -> list:
+    productos = []
+    for fila_raw in filas:
+        if not isinstance(fila_raw, dict):
+            continue
+        fila = _normalizar_diccionario_fila(fila_raw)
+
+        sku = _obtener_valor(
+            fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"]
+        )
+        categoria = _obtener_valor(
+            fila, ["Columna_3", "Categoría", "Categoria", "categoria"]
+        )
+        tipo = _obtener_valor(
+            fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"]
+        )
+        nombre = _obtener_valor(
+            fila,
+            [
+                "Columna_5",
+                "Descripción del Producto",
+                "Descripcion del Producto",
+                "Descripción",
+                "Descripcion",
+                "Nombre",
+                "Producto",
+                "nombre",
+                "producto",
+            ],
+        )
+        if not nombre:
+            nombre = _obtener_valor(
+                fila, ["Columna_12", "Norma / Certificación", "Norma", "Columna_4", "Columna_3"]
+            )
+
+        peso = _obtener_valor(
+            fila,
+            ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
+        )
+        stock = _obtener_valor(
+            fila, ["Columna_7", "Stock Actual", "Stock", "stock"]
+        )
+        estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
+        norma = _obtener_valor(
+            fila, ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"]
+        )
+
+        sku_norm = sku.strip().upper()
+        nombre_norm = nombre.strip().upper()
+
+        if (
+            not nombre
+            or nombre_norm in {
+                "DESCRIPCIÓN DEL PRODUCTO",
+                "DESCRIPCION DEL PRODUCTO",
+                "PRODUCTO",
+                "NOMBRE",
+            }
+            or sku_norm in {
+                "SKU",
+                "TOTAL PRODUCTOS",
+                "ITEMS REGISTRADOS",
+                "STOCK TOTAL DISPONIBLE",
+                "CODIGO",
+                "CÓDIGO",
+            }
+        ):
+            continue
+
+        precio_num = _buscar_precio_en_fila(fila)
+        precio_str = _formatear_precio(precio_num)
+        texto_busqueda = normalizar_texto(
+            f"{sku} {categoria} {tipo} {nombre} {peso} {norma} {estado}"
+        )
+
+        productos.append({
+            "sku": sku,
+            "categoria": categoria,
+            "tipo": tipo,
+            "nombre": nombre,
+            "peso": peso,
+            "stock": stock,
+            "precio_num": precio_num,
+            "precio_str": precio_str,
+            "precio": precio_str,
+            "precio_venta": precio_str,
+            "estado": estado,
+            "norma": norma,
+            "_busqueda": texto_busqueda,
+        })
+    return productos
 
 
 def _refrescar_en_segundo_plano(webhook_url: str) -> None:
@@ -188,96 +282,7 @@ def _refrescar_en_segundo_plano(webhook_url: str) -> None:
                 raw_data = json.loads(raw_data)
 
         filas = _extraer_filas_webhook(raw_data)
-        productos = []
-
-        for fila_raw in filas:
-            if not isinstance(fila_raw, dict):
-                continue
-            fila = _normalizar_diccionario_fila(fila_raw)
-
-            sku = _obtener_valor(
-                fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"]
-            )
-            categoria = _obtener_valor(
-                fila, ["Columna_3", "Categoría", "Categoria", "categoria"]
-            )
-            tipo = _obtener_valor(
-                fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"]
-            )
-            nombre = _obtener_valor(
-                fila,
-                [
-                    "Columna_5",
-                    "Descripción del Producto",
-                    "Descripcion del Producto",
-                    "Descripción",
-                    "Descripcion",
-                    "Nombre",
-                    "Producto",
-                    "nombre",
-                    "producto",
-                ],
-            )
-            if not nombre:
-                nombre = _obtener_valor(
-                    fila, ["Columna_12", "Norma / Certificación", "Norma", "Columna_4", "Columna_3"]
-                )
-
-            peso = _obtener_valor(
-                fila,
-                ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"],
-            )
-            stock = _obtener_valor(
-                fila, ["Columna_7", "Stock Actual", "Stock", "stock"]
-            )
-            estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
-            norma = _obtener_valor(
-                fila, ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"]
-            )
-
-            sku_norm = sku.strip().upper()
-            nombre_norm = nombre.strip().upper()
-
-            if (
-                not nombre
-                or nombre_norm in {
-                    "DESCRIPCIÓN DEL PRODUCTO",
-                    "DESCRIPCION DEL PRODUCTO",
-                    "PRODUCTO",
-                    "NOMBRE",
-                }
-                or sku_norm in {
-                    "SKU",
-                    "TOTAL PRODUCTOS",
-                    "ITEMS REGISTRADOS",
-                    "STOCK TOTAL DISPONIBLE",
-                    "CODIGO",
-                    "CÓDIGO",
-                }
-            ):
-                continue
-
-            precio_num = _buscar_precio_en_fila(fila)
-            precio_str = _formatear_precio(precio_num)
-            texto_busqueda = normalizar_texto(
-                f"{sku} {categoria} {tipo} {nombre} {peso} {norma} {estado}"
-            )
-
-            productos.append({
-                "sku": sku,
-                "categoria": categoria,
-                "tipo": tipo,
-                "nombre": nombre,
-                "peso": peso,
-                "stock": stock,
-                "precio_num": precio_num,
-                "precio_str": precio_str,
-                "precio": precio_str,
-                "precio_venta": precio_str,
-                "estado": estado,
-                "norma": norma,
-                "_busqueda": texto_busqueda,
-            })
+        productos = _parsear_filas_a_productos(filas)
 
         with _LOCK_CATALOGO:
             _ULTIMO_RAW_PREVIEW = raw_txt[:600]
@@ -299,60 +304,25 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
     global _CARGA_EN_CURSO
     ahora = time.time()
 
-    with _LOCK_CATALOGO:
-        tiene_cache = len(_CATALOGO_ACTUAL) > 9
-        vencido = (ahora - _ULTIMA_CARGA_TS) >= TTL_CACHE_SEGUNDOS
-        if (forzar or not tiene_cache or vencido) and not _CARGA_EN_CURSO:
-            _CARGA_EN_CURSO = True
-            hilo = threading.Thread(target=_refrescar_en_segundo_plano, args=(webhook_url,), daemon=True)
-            hilo.start()
-
-        if tiene_cache:
-            return list(_CATALOGO_ACTUAL)
-
-    # Si aún no hay caché cargada, intentamos una lectura rápida de 8s sin bloquear más
     try:
+        with _LOCK_CATALOGO:
+            tiene_cache = len(_CATALOGO_ACTUAL) > 9
+            vencido = (ahora - _ULTIMA_CARGA_TS) >= TTL_CACHE_SEGUNDOS
+            if (forzar or not tiene_cache or vencido) and not _CARGA_EN_CURSO:
+                _CARGA_EN_CURSO = True
+                hilo = threading.Thread(target=_refrescar_en_segundo_plano, args=(webhook_url,), daemon=True)
+                hilo.start()
+
+            if tiene_cache:
+                return list(_CATALOGO_ACTUAL)
+
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=6) as resp:
             raw_txt = resp.read().decode("utf-8", errors="replace")
             raw_data = json.loads(raw_txt)
             if isinstance(raw_data, str):
                 raw_data = json.loads(raw_data)
-        filas = _extraer_filas_webhook(raw_data)
-        productos = []
-        for fila_raw in filas:
-            if not isinstance(fila_raw, dict):
-                continue
-            fila = _normalizar_diccionario_fila(fila_raw)
-            sku = _obtener_valor(fila, ["Columna_2", "SKU", "Sku", "sku", "Código", "Codigo", "codigo", "Columna_1"])
-            categoria = _obtener_valor(fila, ["Columna_3", "Categoría", "Categoria", "categoria"])
-            tipo = _obtener_valor(fila, ["Columna_4", "Subcategoría / Tipo", "Subcategoria / Tipo", "Tipo", "tipo"])
-            nombre = _obtener_valor(fila, ["Columna_5", "Descripción del Producto", "Descripcion del Producto", "Nombre", "Producto"])
-            if not nombre:
-                nombre = _obtener_valor(fila, ["Columna_12", "Norma / Certificación", "Norma", "Columna_4", "Columna_3"])
-            peso = _obtener_valor(fila, ["Columna_6", "Capacidad / Medida", "Capacidad", "Medida", "Peso", "Kilos", "peso"])
-            stock = _obtener_valor(fila, ["Columna_7", "Stock Actual", "Stock", "stock"])
-            estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
-            norma = _obtener_valor(fila, ["Columna_12", "Norma / Certificación", "Norma", "norma"])
-            if not nombre:
-                continue
-            precio_num = _buscar_precio_en_fila(fila)
-            precio_str = _formatear_precio(precio_num)
-            productos.append({
-                "sku": sku,
-                "categoria": categoria,
-                "tipo": tipo,
-                "nombre": nombre,
-                "peso": peso,
-                "stock": stock,
-                "precio_num": precio_num,
-                "precio_str": precio_str,
-                "precio": precio_str,
-                "precio_venta": precio_str,
-                "estado": estado,
-                "norma": norma,
-                "_busqueda": normalizar_texto(f"{sku} {categoria} {tipo} {nombre} {peso} {norma} {estado}"),
-            })
+        productos = _parsear_filas_a_productos(_extraer_filas_webhook(raw_data))
         if len(productos) > 9:
             with _LOCK_CATALOGO:
                 _CATALOGO_ACTUAL = productos
@@ -423,7 +393,7 @@ def guardar_cotizacion_en_sheets(payload: dict) -> bool:
             headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=12) as resp:
             return 200 <= resp.status < 300
     except Exception as e:
         print(f"Error al guardar cotización en Sheets: {e}")
@@ -432,87 +402,106 @@ def guardar_cotizacion_en_sheets(payload: dict) -> bool:
 
 @app.route("/", methods=["GET", "POST"])
 def index():
-    forzar = request.args.get("refresh") == "1"
-    catalogo = cargar_catalogo_desde_sheets(forzar=forzar)
-    busqueda = (request.values.get("q") or request.form.get("busqueda") or "").strip()
-    productos_visibles = filtrar_catalogo(catalogo, busqueda) if busqueda else catalogo
+    try:
+        forzar = request.args.get("refresh") == "1"
+        catalogo = cargar_catalogo_desde_sheets(forzar=forzar)
+        busqueda = (request.values.get("q") or request.form.get("busqueda") or "").strip()
+        productos_visibles = filtrar_catalogo(catalogo, busqueda) if busqueda else catalogo
 
-    whatsapp_url = None
-    email_url = None
-    resumen_items = []
-    total_estimado = 0.0
-    monto_sena = 0.0
-    mensaje_preview = ""
-    cotizacion_guardada = False
+        whatsapp_url = None
+        email_url = None
+        resumen_items = []
+        total_estimado = 0.0
+        monto_sena = 0.0
+        mensaje_preview = ""
+        cotizacion_guardada = False
 
-    if request.method == "POST" and request.form.get("accion") != "buscar":
-        nombre = (request.form.get("nombre") or "").strip()
-        empresa_cliente = (request.form.get("empresa") or "").strip()
-        servicio = (request.form.get("servicio") or "").strip()
-        detalles = (request.form.get("detalles") or "").strip()
-        skus_seleccionados = request.form.getlist("sku")
+        if request.method == "POST" and request.form.get("accion") != "buscar":
+            nombre = (request.form.get("nombre") or "").strip()
+            empresa_cliente = (request.form.get("empresa") or "").strip()
+            servicio = (request.form.get("servicio") or "").strip()
+            detalles = (request.form.get("detalles") or "").strip()
+            skus_seleccionados = request.form.getlist("sku")
 
-        for sku_sel in skus_seleccionados:
-            cant_raw = request.form.get(f"cant_{sku_sel}", "1")
-            cant_val = max(1, int(_limpiar_numero_precio(cant_raw) or 1))
-            prod = next((p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()), None)
-            if prod:
-                subtotal = float(prod.get("precio_num") or 0.0) * cant_val
-                total_estimado += subtotal
-                resumen_items.append({
-                    "sku": prod.get("sku", ""),
-                    "nombre": prod.get("nombre", ""),
-                    "peso": prod.get("peso", ""),
-                    "cantidad": cant_val,
-                    "precio_str": prod.get("precio_str", "A consultar"),
-                    "subtotal": subtotal,
-                })
+            for sku_sel in skus_seleccionados:
+                cant_raw = request.form.get(f"cant_{sku_sel}", "1")
+                cant_val = max(1, int(_limpiar_numero_precio(cant_raw) or 1))
+                prod = next((p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()), None)
+                if prod:
+                    subtotal = float(prod.get("precio_num") or 0.0) * cant_val
+                    total_estimado += subtotal
+                    resumen_items.append({
+                        "sku": prod.get("sku", ""),
+                        "nombre": prod.get("nombre", ""),
+                        "peso": prod.get("peso", ""),
+                        "cantidad": cant_val,
+                        "precio_str": prod.get("precio_str", "A consultar"),
+                        "subtotal": subtotal,
+                    })
 
-        monto_sena = round(total_estimado * 0.5, 2)
-        lineas_items = [
-            f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} ({it['precio_str']})"
-            for it in resumen_items
-        ]
-        mensaje_preview = (
-            f"Consulta de cotización - {EMPRESA_NOMBRE}\n"
-            f"Cliente: {nombre or 'No especificado'}\n"
-            f"Empresa/Consorcio: {empresa_cliente or 'No especificado'}\n"
-            f"Servicio/Consulta: {servicio or 'Cotización catálogo'}\n"
-            + ("\n".join(lineas_items) + "\n" if lineas_items else "")
-            + (f"Detalles: {detalles}\n" if detalles else "")
-            + f"Total estimado: {_formatear_precio(total_estimado)}"
+            monto_sena = round(total_estimado * 0.5, 2)
+            lineas_items = [
+                f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} ({it['precio_str']})"
+                for it in resumen_items
+            ]
+            mensaje_preview = (
+                f"Consulta de cotización - {EMPRESA_NOMBRE}\n"
+                f"Cliente: {nombre or 'No especificado'}\n"
+                f"Empresa/Consorcio: {empresa_cliente or 'No especificado'}\n"
+                f"Servicio/Consulta: {servicio or 'Cotización catálogo'}\n"
+                + ("\n".join(lineas_items) + "\n" if lineas_items else "")
+                + (f"Detalles: {detalles}\n" if detalles else "")
+                + f"Total estimado: {_formatear_precio(total_estimado)}"
+            )
+
+            whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje_preview)}"
+            asunto_mail = urllib.parse.quote(f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}")
+            cuerpo_mail = urllib.parse.quote(mensaje_preview)
+            email_url = f"mailto:{EMAIL_DESTINO}?subject={asunto_mail}&body={cuerpo_mail}"
+
+            cotizacion_guardada = guardar_cotizacion_en_sheets({
+                "accion": "guardar_cotizacion",
+                "nombre": nombre,
+                "empresa": empresa_cliente,
+                "servicio": servicio,
+                "detalles": detalles,
+                "total_estimado": total_estimado,
+                "mensaje": mensaje_preview,
+            })
+
+        return render_template(
+            "index.html",
+            empresa_nombre=EMPRESA_NOMBRE,
+            catalogo=catalogo,
+            productos=productos_visibles,
+            productos_visibles=productos_visibles,
+            busqueda=busqueda,
+            whatsapp_url=whatsapp_url,
+            email_url=email_url,
+            resumen_items=resumen_items,
+            total_estimado=total_estimado,
+            monto_sena=monto_sena,
+            mensaje_preview=mensaje_preview,
+            cotizacion_guardada=cotizacion_guardada,
         )
-
-        whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje_preview)}"
-        asunto_mail = urllib.parse.quote(f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}")
-        cuerpo_mail = urllib.parse.quote(mensaje_preview)
-        email_url = f"mailto:{EMAIL_DESTINO}?subject={asunto_mail}&body={cuerpo_mail}"
-
-        cotizacion_guardada = guardar_cotizacion_en_sheets({
-            "accion": "guardar_cotizacion",
-            "nombre": nombre,
-            "empresa": empresa_cliente,
-            "servicio": servicio,
-            "detalles": detalles,
-            "total_estimado": total_estimado,
-            "mensaje": mensaje_preview,
-        })
-
-    return render_template(
-        "index.html",
-        empresa_nombre=EMPRESA_NOMBRE,
-        catalogo=catalogo,
-        productos=productos_visibles,
-        productos_visibles=productos_visibles,
-        busqueda=busqueda,
-        whatsapp_url=whatsapp_url,
-        email_url=email_url,
-        resumen_items=resumen_items,
-        total_estimado=total_estimado,
-        monto_sena=monto_sena,
-        mensaje_preview=mensaje_preview,
-        cotizacion_guardada=cotizacion_guardada,
-    )
+    except Exception:
+        print("[ERROR /] Traceback:\n" + traceback.format_exc())
+        respaldo = _catalogo_respaldo()
+        return render_template(
+            "index.html",
+            empresa_nombre=EMPRESA_NOMBRE,
+            catalogo=respaldo,
+            productos=respaldo,
+            productos_visibles=respaldo,
+            busqueda="",
+            whatsapp_url=None,
+            email_url=None,
+            resumen_items=[],
+            total_estimado=0.0,
+            monto_sena=0.0,
+            mensaje_preview="",
+            cotizacion_guardada=False,
+        )
 
 
 @app.route("/debug-catalogo")
