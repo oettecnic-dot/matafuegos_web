@@ -113,6 +113,29 @@ def _extraer_filas_webhook(raw_data) -> list:
     return []
 
 
+def _buscar_precio_en_fila(fila: dict) -> float:
+    claves_precio = [
+        "Columna_10",
+        "Columna_9",
+        "Columna_8",
+        "Columna_11",
+        "Columna_12",
+        "Precio Venta",
+        "Precio ($)",
+        "Precio Unitario",
+        "Importe",
+        "Valor",
+        "Precio",
+        "precio_venta",
+        "precio",
+    ]
+    raw_val = _obtener_valor(fila, claves_precio, default="0")
+    num = _limpiar_numero_precio(raw_val)
+    if num > 0:
+        return num
+    return 0.0
+
+
 def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
     global _ULTIMO_CATALOGO_VALIDO
     productos = []
@@ -162,21 +185,6 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
             stock = _obtener_valor(
                 fila, ["Columna_7", "Stock Actual", "Stock", "stock"]
             )
-            precio_raw = _obtener_valor(
-                fila,
-                [
-                    "Columna_10",
-                    "Columna_9",
-                    "Columna_8",
-                    "Precio Venta",
-                    "Precio ($)",
-                    "Precio Unitario",
-                    "Precio",
-                    "precio_venta",
-                    "precio",
-                ],
-                default="0",
-            )
             estado = _obtener_valor(fila, ["Columna_11", "Estado", "estado"])
             norma = _obtener_valor(
                 fila, ["Columna_12", "Norma / Certificación", "Norma / Certificacion", "Norma", "norma"]
@@ -207,7 +215,7 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
             ):
                 continue
 
-            precio_num = _limpiar_numero_precio(precio_raw)
+            precio_num = _buscar_precio_en_fila(fila)
             precio_str = _formatear_precio(precio_num)
             texto_busqueda = normalizar_texto(
                 f"{sku} {categoria} {tipo} {nombre} {peso} {norma} {estado}"
@@ -234,11 +242,14 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL) -> list:
     except Exception as e:
         print(f"[CATALOGO] Error al leer Apps Script ({webhook_url}): {e}")
 
-    if productos:
+    if len(productos) > 9:
         return productos
 
     if _ULTIMO_CATALOGO_VALIDO:
         return _ULTIMO_CATALOGO_VALIDO
+
+    if productos:
+        return productos
 
     respaldo = [
         {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "precio_num": 0, "precio_str": "A consultar", "norma": "IRAM 3523 / DPS"},
@@ -406,6 +417,15 @@ def index():
         mensaje_preview=mensaje_preview,
         cotizacion_guardada=cotizacion_guardada,
     )
+
+
+@app.route("/debug-catalogo")
+def debug_catalogo():
+    catalogo = cargar_catalogo_desde_sheets()
+    return jsonify({
+        "total_items": len(catalogo),
+        "primeros_5": catalogo[:5],
+    })
 
 
 @app.route("/health")
