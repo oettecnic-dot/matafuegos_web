@@ -13,7 +13,7 @@ app = Flask(__name__)
 
 WEBHOOK_URL = os.environ.get(
     "APPS_SCRIPT_WEBHOOK_URL",
-    "https://script.google.com/macros/s/AKfycbyJ9wRMl2NZkTB3tdV8w_WSqXIc6eACGtr2mKnyHcDQHIeIetgz1QffNwRjzWiPzjvJ/exec",
+    "https://script.google.com/macros/s/AKfycbxJxyBiIjhkJCXBrulXxen-1qvO8LvcZvKUhyc047qudHsRrwfvJjnsJkjbeG1QKLG9/exec",
 )
 
 EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
