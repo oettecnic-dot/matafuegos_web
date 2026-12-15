@@ -243,6 +243,7 @@ def _buscar_precio_en_fila(fila: dict) -> float:
 
     return 0.0
 
+
 def _catalogo_respaldo() -> list:
     respaldo = [
         {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": "IRAM 3523 / DPS"},
@@ -544,10 +545,14 @@ def index():
             for sku_sel in skus_seleccionados:
                 cant_raw = request.form.get(f"cant_{sku_sel}", "1")
                 cant_val = max(1, int(_limpiar_numero_precio(cant_raw) or 1))
-                prod = next((p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()), None)
+                prod = next(
+                    (p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()),
+                    None,
+                )
                 if prod:
-                    subtotal = float(prod.get("precio_num") or 0.0) * cant_val
-                    total_estimado += subtotal
+                    precio_u = float(prod.get("precio_num") or 0.0)
+                    subtotal = round(precio_u * cant_val, 2)
+                    total_estimado = round(total_estimado + subtotal, 2)
                     resumen_items.append({
                         "sku": prod.get("sku", ""),
                         "nombre": prod.get("nombre", ""),
@@ -555,11 +560,35 @@ def index():
                         "cantidad": cant_val,
                         "precio_str": prod.get("precio_str", "A consultar"),
                         "subtotal": subtotal,
+                        "subtotal_str": _formatear_precio(subtotal),
                     })
+
+            if not resumen_items and detalles:
+                for segmento in re.split(r"[,;\n]+", detalles):
+                    seg_limpio = segmento.strip()
+                    if not seg_limpio:
+                        continue
+                    m_cant = re.search(r"\b(\d+)\b", seg_limpio)
+                    cant_est = max(1, int(m_cant.group(1))) if m_cant else 1
+                    candidatos = filtrar_catalogo(catalogo, seg_limpio)
+                    if candidatos:
+                        prod = candidatos[0]
+                        precio_u = float(prod.get("precio_num") or 0.0)
+                        subtotal = round(precio_u * cant_est, 2)
+                        total_estimado = round(total_estimado + subtotal, 2)
+                        resumen_items.append({
+                            "sku": prod.get("sku", ""),
+                            "nombre": prod.get("nombre", ""),
+                            "peso": prod.get("peso", ""),
+                            "cantidad": cant_est,
+                            "precio_str": prod.get("precio_str", "A consultar"),
+                            "subtotal": subtotal,
+                            "subtotal_str": _formatear_precio(subtotal),
+                        })
 
             monto_sena = round(total_estimado * 0.5, 2)
             lineas_items = [
-                f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} ({it['precio_str']})"
+                f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} | Unit: {it['precio_str']} | Subtotal: {_formatear_precio(it['subtotal'])}"
                 for it in resumen_items
             ]
             mensaje_preview = (
@@ -573,7 +602,9 @@ def index():
             )
 
             whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje_preview)}"
-            asunto_mail = urllib.parse.quote(f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}")
+            asunto_mail = urllib.parse.quote(
+                f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}"
+            )
             cuerpo_mail = urllib.parse.quote(mensaje_preview)
             email_url = f"mailto:{EMAIL_DESTINO}?subject={asunto_mail}&body={cuerpo_mail}"
 
