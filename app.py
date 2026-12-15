@@ -163,6 +163,35 @@ def _extraer_filas_webhook(raw_data) -> list:
     return []
 
 
+def _parsear_porcentaje(valor) -> float:
+    prim = _extraer_primitivo(valor)
+    if prim is None or prim == "":
+        return 0.0
+    if isinstance(prim, (int, float)):
+        num = float(prim)
+        # En Google Sheets un porcentaje formateado como 35,0% a veces llega como 0.35 o como 35.0
+        return num * 100.0 if 0 < abs(num) < 1 else num
+    txt = _limpiar_texto_crudo(prim).replace("%", "").replace(",", ".").strip()
+    try:
+        return float(txt)
+    except ValueError:
+        return 0.0
+
+
+def _calcular_precio_desde_costo_y_margen(fila: dict) -> float:
+    costo_txt = _obtener_valor(
+        fila, ["Costo Unit.", "Costo Unitario", "Costo", "costo", "costo_unitario"]
+    )
+    margen_txt = _obtener_valor(
+        fila, ["Margen %", "Margen", "margen", "margen_pct"]
+    )
+    costo = _limpiar_numero_precio(costo_txt)
+    margen = _parsear_porcentaje(margen_txt)
+    if costo > 0 and margen > 0:
+        return round(costo * (1.0 + (margen / 100.0)), 2)
+    return 0.0
+
+
 def _buscar_precio_en_fila(fila: dict) -> float:
     claves_precio_venta = [
         "Precio Venta",
@@ -182,6 +211,11 @@ def _buscar_precio_en_fila(fila: dict) -> float:
                 num = _limpiar_numero_precio(fila[cand])
                 if num > 0:
                     return num
+
+    # Si no hay Precio Venta directo, intenta calcularlo desde Costo Unit. + Margen %
+    calculado = _calcular_precio_desde_costo_y_margen(fila)
+    if calculado > 0:
+        return calculado
 
     claves_excluidas = {
         _clave_canonica(c)
@@ -207,7 +241,6 @@ def _buscar_precio_en_fila(fila: dict) -> float:
             return num
 
     return 0.0
-
 
 def _catalogo_respaldo() -> list:
     respaldo = [
