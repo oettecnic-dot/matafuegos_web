@@ -13,7 +13,7 @@ app = Flask(__name__)
 
 WEBHOOK_URL = os.environ.get(
     "APPS_SCRIPT_WEBHOOK_URL",
-    "https://script.google.com/macros/s/AKfycbyJ9wRMl2NZkTB3tdV8w_WSqXIc6eACGtr2mKnyHcDQHIeIetgz1QffNwRjzWiPzjvJ/exec",
+    "https://script.google.com/macros/s/AKfycbyVtppQ3VzR-rSjRIWhn16ggKnvDCV1pL8BsONKBmt54YHiDrUMRV12w7zsJ_JP3gd6/exec",
 )
 
 EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
@@ -170,7 +170,6 @@ def _parsear_porcentaje(valor) -> float:
         return 0.0
     if isinstance(prim, (int, float)):
         num = float(prim)
-        # En Google Sheets un porcentaje formateado como 35,0% a veces llega como 0.35 o como 35.0
         return num * 100.0 if 0 < abs(num) < 1 else num
     txt = _limpiar_texto_crudo(prim).replace("%", "").replace(",", ".").strip()
     try:
@@ -213,7 +212,6 @@ def _buscar_precio_en_fila(fila: dict) -> float:
                 if num > 0:
                     return num
 
-    # Si no hay Precio Venta directo, intenta calcularlo desde Costo Unit. + Margen %
     calculado = _calcular_precio_desde_costo_y_margen(fila)
     if calculado > 0:
         return calculado
@@ -243,6 +241,7 @@ def _buscar_precio_en_fila(fila: dict) -> float:
 
     return 0.0
 
+
 def _catalogo_respaldo() -> list:
     respaldo = [
         {"sku": "MAT-0002", "categoria": "Matafuegos", "tipo": "Polvo Químico ABC", "nombre": "Matafuego Polvo Químico Seco ABC", "peso": "5 kg", "stock": "", "precio_num": 0.0, "precio_str": "A consultar", "estado": "", "norma": "IRAM 3523 / DPS"},
@@ -265,7 +264,6 @@ def _catalogo_respaldo() -> list:
 
 
 def _fila_lista_a_dict(fila_lista: list) -> dict:
-    # Soporta fila de 11 columnas (B..L: indices 0..10) o 12+ columnas (A..L: desplaza si indice 0 esta vacio)
     if len(fila_lista) >= 12 and _limpiar_texto_crudo(fila_lista[0]) == "":
         cols = fila_lista[1:12]
     else:
@@ -391,7 +389,7 @@ def _refrescar_en_segundo_plano(webhook_url: str) -> None:
     global _CATALOGO_ACTUAL, _ULTIMA_CARGA_TS, _ULTIMO_ERROR_CATALOGO, _ULTIMO_RAW_PREVIEW, _CARGA_EN_CURSO
     try:
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=25) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             raw_txt = resp.read().decode("utf-8", errors="replace")
             raw_data = json.loads(raw_txt)
             if isinstance(raw_data, str):
@@ -544,9 +542,13 @@ def index():
             for sku_sel in skus_seleccionados:
                 cant_raw = request.form.get(f"cant_{sku_sel}", "1")
                 cant_val = max(1, int(_limpiar_numero_precio(cant_raw) or 1))
-                prod = next((p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()), None)
+                prod = next(
+                    (p for p in catalogo if str(p.get("sku", "")).strip() == str(sku_sel).strip()),
+                    None,
+                )
                 if prod:
-                    subtotal = float(prod.get("precio_num") or 0.0) * cant_val
+                    precio_u = float(prod.get("precio_num") or 0.0)
+                    subtotal = precio_u * cant_val
                     total_estimado += subtotal
                     resumen_items.append({
                         "sku": prod.get("sku", ""),
@@ -555,11 +557,36 @@ def index():
                         "cantidad": cant_val,
                         "precio_str": prod.get("precio_str", "A consultar"),
                         "subtotal": subtotal,
+                        "subtotal_str": _formatear_precio(subtotal),
                     })
+
+            if not resumen_items and detalles:
+                partes_det = re.split(r"[,;\n]+", detalles)
+                for parte in partes_det:
+                    parte_limpia = parte.strip()
+                    if not parte_limpia:
+                        continue
+                    m_cant = re.search(r"\b(\d+)\b", parte_limpia)
+                    cant_est = max(1, int(m_cant.group(1))) if m_cant else 1
+                    candidatos = filtrar_catalogo(catalogo, parte_limpia)
+                    if candidatos:
+                        prod = candidatos[0]
+                        precio_u = float(prod.get("precio_num") or 0.0)
+                        subtotal = precio_u * cant_est
+                        total_estimado += subtotal
+                        resumen_items.append({
+                            "sku": prod.get("sku", ""),
+                            "nombre": prod.get("nombre", ""),
+                            "peso": prod.get("peso", ""),
+                            "cantidad": cant_est,
+                            "precio_str": prod.get("precio_str", "A consultar"),
+                            "subtotal": subtotal,
+                            "subtotal_str": _formatear_precio(subtotal),
+                        })
 
             monto_sena = round(total_estimado * 0.5, 2)
             lineas_items = [
-                f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} ({it['precio_str']})"
+                f"- [{it['sku']}] {it['nombre']} ({it['peso']}) x{it['cantidad']} | Unit: {it['precio_str']} | Subtotal: {_formatear_precio(it['subtotal'])}"
                 for it in resumen_items
             ]
             mensaje_preview = (
@@ -567,13 +594,15 @@ def index():
                 f"Cliente: {nombre or 'No especificado'}\n"
                 f"Empresa/Consorcio: {empresa_cliente or 'No especificado'}\n"
                 f"Servicio/Consulta: {servicio or 'Cotización catálogo'}\n"
-                + ("\n".join(lineas_items) + "\n" if lineas_items else "")
+                + ("Ítems:\n" + "\n".join(lineas_items) + "\n" if lineas_items else "")
                 + (f"Detalles: {detalles}\n" if detalles else "")
                 + f"Total estimado: {_formatear_precio(total_estimado)}"
             )
 
             whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje_preview)}"
-            asunto_mail = urllib.parse.quote(f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}")
+            asunto_mail = urllib.parse.quote(
+                f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}"
+            )
             cuerpo_mail = urllib.parse.quote(mensaje_preview)
             email_url = f"mailto:{EMAIL_DESTINO}?subject={asunto_mail}&body={cuerpo_mail}"
 
