@@ -615,6 +615,8 @@ def index():
                 "servicio": servicio,
                 "detalles": detalles,
                 "total_estimado": total_estimado,
+                "monto_sena":monto_sena,
+                "sena":monto_sena,
                 "mensaje": mensaje_preview,
             })
 
