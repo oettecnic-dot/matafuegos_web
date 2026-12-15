@@ -124,9 +124,10 @@ def _limpiar_numero_precio(valor) -> float:
 def _formatear_precio(valor_num: float) -> str:
     if valor_num <= 0:
         return "A consultar"
-    if valor_num.is_integer():
-        return f"${int(round(valor_num)):,}".replace(",", ".")
-    return f"${valor_num:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    val = round(float(valor_num), 2)
+    if abs(val - round(val)) < 0.01:
+        return f"${int(round(val)):,}".replace(",", ".")
+    return f"${val:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def _normalizar_diccionario_fila(fila: dict) -> dict:
@@ -434,7 +435,7 @@ def cargar_catalogo_desde_sheets(webhook_url: str = WEBHOOK_URL, forzar: bool = 
                 return list(_CATALOGO_ACTUAL)
 
         req = urllib.request.Request(webhook_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(req, timeout=20) as resp:
             raw_txt = resp.read().decode("utf-8", errors="replace")
             raw_data = json.loads(raw_txt)
             if isinstance(raw_data, str):
