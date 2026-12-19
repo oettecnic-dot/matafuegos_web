@@ -1,12 +1,15 @@
 import json
 import os
 import re
+import smtplib
+import ssl
 import threading
 import time
 import traceback
 import unicodedata
 import urllib.parse
 import urllib.request
+from email.message import EmailMessage
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
@@ -19,6 +22,11 @@ WEBHOOK_URL = os.environ.get(
 EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
 WHATSAPP_NUMERO = os.environ.get("WHATSAPP_NUMERO", "5491161726657")
 EMAIL_DESTINO = os.environ.get("EMAIL_DESTINO", "oettecnic@gmail.com")
+
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USER = os.environ.get("SMTP_USER", "")
+SMTP_PASS = os.environ.get("SMTP_PASS", "")
 
 _CATALOGO_ACTUAL = []
 _ULTIMA_CARGA_TS = 0.0
@@ -519,6 +527,29 @@ def guardar_cotizacion_en_sheets(payload: dict) -> bool:
         return False
 
 
+def enviar_correo_ticket(asunto: str, cuerpo: str) -> tuple:
+    if not SMTP_USER or not SMTP_PASS:
+        return False, "Faltan configurar SMTP_USER y SMTP_PASS en las variables de entorno de Render."
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = asunto
+        msg["From"] = SMTP_USER
+        msg["To"] = EMAIL_DESTINO
+        msg.set_content(cuerpo)
+
+        context = ssl.create_default_context()
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
+            server.login(SMTP_USER, SMTP_PASS)
+            server.send_message(msg)
+        return True, ""
+    except Exception as e:
+        print(f"Error al enviar correo SMTP: {e}")
+        return False, f"{type(e).__name__}: {e}"
+
+
 @app.route("/", methods=["GET", "POST"])
 def index():
     try:
@@ -529,11 +560,14 @@ def index():
 
         whatsapp_url = None
         email_url = None
+        asunto_ticket = ""
         resumen_items = []
         total_estimado = 0.0
         monto_sena = 0.0
         mensaje_preview = ""
         cotizacion_guardada = False
+        email_enviado = False
+        email_error = ""
 
         if request.method == "POST" and request.form.get("accion") != "buscar":
             nombre = (request.form.get("nombre") or "").strip()
@@ -598,14 +632,14 @@ def index():
                 f"Servicio/Consulta: {servicio or 'Cotización catálogo'}\n"
                 + ("\n".join(lineas_items) + "\n" if lineas_items else "")
                 + (f"Detalles: {detalles}\n" if detalles else "")
-                + f"Total estimado: {_formatear_precio(total_estimado)}"
+                + f"Total estimado: {_formatear_precio(total_estimado)}\n"
+                + f"Seña (50%): {_formatear_precio(monto_sena)}"
             )
 
             whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje_preview)}"
-            asunto_mail = urllib.parse.quote(
-                f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}"
-            )
-            cuerpo_mail = urllib.parse.quote(mensaje_preview)
+            asunto_ticket = f"Cotización {EMPRESA_NOMBRE} - {nombre or empresa_cliente or 'Cliente'}"
+            asunto_mail = urllib.parse.quote(asunto_ticket, safe="")
+            cuerpo_mail = urllib.parse.quote(mensaje_preview, safe="")
             email_url = f"mailto:{EMAIL_DESTINO}?subject={asunto_mail}&body={cuerpo_mail}"
 
             cotizacion_guardada = guardar_cotizacion_en_sheets({
@@ -615,8 +649,8 @@ def index():
                 "servicio": servicio,
                 "detalles": detalles,
                 "total_estimado": total_estimado,
-                "monto_sena":monto_sena,
-                "sena":monto_sena,
+                "monto_sena": monto_sena,
+                "sena": monto_sena,
                 "mensaje": mensaje_preview,
             })
 
@@ -629,11 +663,14 @@ def index():
             busqueda=busqueda,
             whatsapp_url=whatsapp_url,
             email_url=email_url,
+            asunto_ticket=asunto_ticket,
             resumen_items=resumen_items,
             total_estimado=total_estimado,
             monto_sena=monto_sena,
             mensaje_preview=mensaje_preview,
             cotizacion_guardada=cotizacion_guardada,
+            email_enviado=email_enviado,
+            email_error=email_error,
         )
     except Exception:
         print("[ERROR /] Traceback:\n" + traceback.format_exc())
@@ -647,11 +684,83 @@ def index():
             busqueda="",
             whatsapp_url=None,
             email_url=None,
+            asunto_ticket="",
             resumen_items=[],
             total_estimado=0.0,
             monto_sena=0.0,
             mensaje_preview="",
             cotizacion_guardada=False,
+            email_enviado=False,
+            email_error="",
+        )
+
+
+@app.route("/enviar-correo", methods=["POST"])
+def enviar_correo():
+    try:
+        asunto = (request.form.get("asunto") or f"Cotización {EMPRESA_NOMBRE}").strip()
+        mensaje = (request.form.get("mensaje") or "").strip()
+        if not mensaje:
+            return render_template(
+                "index.html",
+                empresa_nombre=EMPRESA_NOMBRE,
+                catalogo=cargar_catalogo_desde_sheets(),
+                productos=cargar_catalogo_desde_sheets(),
+                productos_visibles=cargar_catalogo_desde_sheets(),
+                busqueda="",
+                whatsapp_url=None,
+                email_url=None,
+                asunto_ticket="",
+                resumen_items=[],
+                total_estimado=0.0,
+                monto_sena=0.0,
+                mensaje_preview="",
+                cotizacion_guardada=False,
+                email_enviado=False,
+                email_error="No hay ticket de cotización para enviar.",
+            )
+
+        ok, err = enviar_correo_ticket(asunto, mensaje)
+        catalogo = cargar_catalogo_desde_sheets()
+        whatsapp_url = f"https://wa.me/{WHATSAPP_NUMERO}?text={urllib.parse.quote(mensaje)}"
+        return render_template(
+            "index.html",
+            empresa_nombre=EMPRESA_NOMBRE,
+            catalogo=catalogo,
+            productos=catalogo,
+            productos_visibles=catalogo,
+            busqueda="",
+            whatsapp_url=whatsapp_url,
+            email_url=None,
+            asunto_ticket=asunto,
+            resumen_items=[],
+            total_estimado=0.0,
+            monto_sena=0.0,
+            mensaje_preview=mensaje,
+            cotizacion_guardada=False,
+            email_enviado=ok,
+            email_error=err,
+        )
+    except Exception:
+        print("[ERROR /enviar-correo] Traceback:\n" + traceback.format_exc())
+        catalogo = cargar_catalogo_desde_sheets()
+        return render_template(
+            "index.html",
+            empresa_nombre=EMPRESA_NOMBRE,
+            catalogo=catalogo,
+            productos=catalogo,
+            productos_visibles=catalogo,
+            busqueda="",
+            whatsapp_url=None,
+            email_url=None,
+            asunto_ticket="",
+            resumen_items=[],
+            total_estimado=0.0,
+            monto_sena=0.0,
+            mensaje_preview="",
+            cotizacion_guardada=False,
+            email_enviado=False,
+            email_error="Error inesperado al intentar enviar el correo.",
         )
 
 
