@@ -605,11 +605,24 @@ def index():
                     seg_limpio = segmento.strip()
                     if not seg_limpio:
                         continue
-                    m_cant = re.search(r"\b(\d+)\b", seg_limpio)
+                    m_peso = re.search(r"\b(\d+(?:[.,]\d+)?)\s*(kg|g|gr|lts?|l|ml)\b", seg_limpio.lower())
+                    peso_pedido = normalizar_texto(m_peso.group(0)) if m_peso else ""
+                    texto_sin_peso = (
+                        seg_limpio[:m_peso.start()] + " " + seg_limpio[m_peso.end():]
+                        if m_peso else seg_limpio
+                    )
+                    m_cant = re.search(r"\b(\d+)\b", texto_sin_peso)
                     cant_est = max(1, int(m_cant.group(1))) if m_cant else 1
                     candidatos = filtrar_catalogo(catalogo, seg_limpio)
                     if candidatos:
-                        prod = candidatos[0]
+                        if peso_pedido:
+                            coincidentes_peso = [
+                                c for c in candidatos
+                                if peso_pedido in normalizar_texto(f"{c.get('peso', '')} {c.get('nombre', '')}")
+                            ]
+                            prod = coincidentes_peso[0] if coincidentes_peso else candidatos[0]
+                        else:
+                            prod = candidatos[0]
                         precio_u = float(prod.get("precio_num") or 0.0)
                         subtotal = round(precio_u * cant_est, 2)
                         total_estimado = round(total_estimado + subtotal, 2)
