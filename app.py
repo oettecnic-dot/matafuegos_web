@@ -1,15 +1,13 @@
 import json
 import os
 import re
-import smtplib
-import ssl
 import threading
 import time
 import traceback
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
-from email.message import EmailMessage
 from flask import Flask, jsonify, render_template, request
 
 app = Flask(__name__)
@@ -23,10 +21,8 @@ EMPRESA_NOMBRE = "L y L MATAGUEGOS — SEGURIDAD"
 WHATSAPP_NUMERO = os.environ.get("WHATSAPP_NUMERO", "5491161726657")
 EMAIL_DESTINO = os.environ.get("EMAIL_DESTINO", "oettecnic@gmail.com")
 
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
-SMTP_USER = os.environ.get("SMTP_USER", "")
-SMTP_PASS = os.environ.get("SMTP_PASS", "")
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
+MAIL_FROM = os.environ.get("MAIL_FROM", "onboarding@resend.dev").strip()
 
 _CATALOGO_ACTUAL = []
 _ULTIMA_CARGA_TS = 0.0
@@ -178,7 +174,6 @@ def _parsear_porcentaje(valor) -> float:
         return 0.0
     if isinstance(prim, (int, float)):
         num = float(prim)
-        # En Google Sheets un porcentaje formateado como 35,0% a veces llega como 0.35 o como 35.0
         return num * 100.0 if 0 < abs(num) < 1 else num
     txt = _limpiar_texto_crudo(prim).replace("%", "").replace(",", ".").strip()
     try:
@@ -221,7 +216,6 @@ def _buscar_precio_en_fila(fila: dict) -> float:
                 if num > 0:
                     return num
 
-    # Si no hay Precio Venta directo, intenta calcularlo desde Costo Unit. + Margen %
     calculado = _calcular_precio_desde_costo_y_margen(fila)
     if calculado > 0:
         return calculado
@@ -274,7 +268,6 @@ def _catalogo_respaldo() -> list:
 
 
 def _fila_lista_a_dict(fila_lista: list) -> dict:
-    # Soporta fila de 11 columnas (B..L: indices 0..10) o 12+ columnas (A..L: desplaza si indice 0 esta vacio)
     if len(fila_lista) >= 12 and _limpiar_texto_crudo(fila_lista[0]) == "":
         cols = fila_lista[1:12]
     else:
@@ -528,25 +521,35 @@ def guardar_cotizacion_en_sheets(payload: dict) -> bool:
 
 
 def enviar_correo_ticket(asunto: str, cuerpo: str) -> tuple:
-    if not SMTP_USER or not SMTP_PASS:
-        return False, "Faltan configurar SMTP_USER y SMTP_PASS en las variables de entorno de Render."
+    if not RESEND_API_KEY:
+        return False, "Falta configurar RESEND_API_KEY en Render."
     try:
-        msg = EmailMessage()
-        msg["Subject"] = asunto
-        msg["From"] = SMTP_USER
-        msg["To"] = EMAIL_DESTINO
-        msg.set_content(cuerpo)
-
-        context = ssl.create_default_context()
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
-            server.ehlo()
-            server.starttls(context=context)
-            server.ehlo()
-            server.login(SMTP_USER, SMTP_PASS)
-            server.send_message(msg)
-        return True, ""
+        payload = {
+            "from": MAIL_FROM,
+            "to": [EMAIL_DESTINO],
+            "subject": asunto,
+            "text": cuerpo,
+        }
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {RESEND_API_KEY}",
+                "Content-Type": "application/json",
+                "User-Agent": "Mozilla/5.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if 200 <= resp.status < 300:
+                return True, ""
+            return False, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        detalle = e.read().decode("utf-8", errors="replace")
+        print(f"Error HTTP Resend: {e.code} {detalle}")
+        return False, f"HTTP {e.code}: {detalle}"
     except Exception as e:
-        print(f"Error al enviar correo SMTP: {e}")
+        print(f"Error al enviar correo Resend: {e}")
         return False, f"{type(e).__name__}: {e}"
 
 
